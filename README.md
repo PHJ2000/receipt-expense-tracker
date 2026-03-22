@@ -1,88 +1,117 @@
-# 영수증 관리 및 지출 추적
+# receipt-expense-tracker
 
-## 프로젝트 개요
-이 프로젝트는 사용자가 영수증을 업로드하고, **Azure Form Recognizer**를 활용하여 관련 정보를 추출한 후, **지출 내역을 추적하는 웹 애플리케이션**입니다. Flask와 Streamlit을 사용하여 개발되었으며, **SQLite 데이터베이스**에 데이터를 저장합니다. 사용자는 **월별 지출 보고서 생성 및 시각화** 기능을 활용할 수 있습니다.
+receipt-expense-tracker는 영수증 이미지를 업로드하면 OCR로 정보를 추출하고, SQLite에 저장한 뒤 Flask API와 Streamlit 대시보드로 지출을 확인할 수 있는 프로젝트입니다.
+
+## 프로젝트 소개
+
+사용자가 영수증 파일을 업로드하면 Azure Form Recognizer를 통해 상점명, 거래 날짜, 총액, 품목 정보를 추출합니다.  
+추출한 데이터는 SQLite에 저장되며, 월별 지출 내역은 Streamlit 대시보드에서 확인할 수 있습니다.
 
 ## 주요 기능
-- **영수증 이미지 업로드** 및 상점 이름, 거래 날짜, 총 금액 등의 정보 자동 추출
-- **Azure Form Recognizer**를 이용한 OCR 데이터 처리
-- **SQLite 데이터베이스에 영수증 정보 저장**
-- **월별 지출 보고서 시각화** (그래프 및 표)
-- **Streamlit을 활용한 대시보드** 제공
 
-## 프로젝트 구조
-```
-receipt-expense-tracker/
-│── app.py  # Flask 웹 애플리케이션 실행 파일
-│── streamlit_app.py  # Streamlit 대시보드 실행 파일
-│── expenses.db  # SQLite 데이터베이스
-│── report_2020_01.png  # 예제 보고서 이미지
-│── requirements.txt  # 필요 라이브러리 목록
-│── .env  # 환경 변수 (Azure API Key 저장)
-└── README.md  # 프로젝트 설명 파일
+- 영수증 파일 업로드
+- Azure Form Recognizer 기반 OCR 처리
+- OCR 결과를 SQLite에 저장
+- 월별 지출 합계 조회
+- 가맹점별 지출 집계
+- matplotlib 기반 리포트 이미지 생성
+- Streamlit 대시보드 제공
+
+## 실제 API
+
+### `POST /upload`
+
+업로드된 영수증 파일을 OCR 처리하고 DB에 저장합니다.
+
+요청:
+- `multipart/form-data`
+- 필드명: `file`
+
+응답 예시:
+
+```json
+{
+  "Merchant Name": "ABC Mart",
+  "Transaction Date": "2024-03-01",
+  "Total": 29.99,
+  "Items": [
+    {
+      "name": "Item A",
+      "price": 9.99
+    }
+  ]
+}
 ```
 
-## 설치 및 실행 방법
-### 1. 필수 라이브러리 설치
+### `GET /report?month=MM&year=YYYY`
+
+지정한 월의 지출 데이터를 집계해 반환합니다.
+
+응답 예시:
+
+```json
+{
+  "total_expense": 320.5,
+  "expense_by_merchant": {
+    "ABC Mart": 120.5,
+    "Coffee Shop": 200.0
+  },
+  "details": [],
+  "report_image": "report_2024_03.png"
+}
+```
+
+## 기술 스택
+
+- Flask
+- Streamlit
+- SQLite
+- Azure Form Recognizer
+- matplotlib
+- python-dotenv
+
+## 실행 방법
+
+### 1. 패키지 설치
+
 ```bash
 pip install -r requirements.txt
 ```
 
-### 2. Flask 서버 실행
+### 2. 환경 변수 설정
+
+프로젝트 루트에 `.env` 파일을 생성합니다.
+
+```env
+AZURE_FORM_RECOGNIZER_ENDPOINT=<your_endpoint>
+AZURE_FORM_RECOGNIZER_KEY=<your_key>
+```
+
+### 3. Flask 서버 실행
+
 ```bash
 python app.py
 ```
 
-### 3. Streamlit 대시보드 실행
+기본적으로 Flask 서버는 `http://localhost:5000`에서 실행됩니다.
+
+### 4. Streamlit 대시보드 실행
+
 ```bash
 streamlit run streamlit_app.py
 ```
 
-## API 사용 방법
-### 1. 영수증 업로드 및 데이터 추출 (`POST /upload_receipt`)
-- **요청 예시**:
-    ```json
-    {
-        "image": "receipt.jpg"
-    }
-    ```
-- **응답 예시**:
-    ```json
-    {
-        "store_name": "ABC Mart",
-        "date": "2024-03-01",
-        "total": 29.99
-    }
-    ```
+## 프로젝트 구조
 
-### 2. 월별 지출 보고서 생성 (`GET /generate_report`)
-- **응답 예시**:
-    ```json
-    {
-        "month": "March",
-        "total_spent": 320.50,
-        "top_categories": ["Groceries", "Dining"]
-    }
-    ```
-
-## 필요 라이브러리
-- `Flask`
-- `Streamlit`
-- `sqlite3`
-- `requests`
-
-## 환경 변수 설정 (.env 파일 필요)
-```
-AZURE_FORM_RECOGNIZER_ENDPOINT=<your_endpoint>
-AZURE_FORM_RECOGNIZER_API_KEY=<your_api_key>
+```text
+app.py            # Flask API
+streamlit_app.py  # Streamlit 대시보드
+expenses.db       # SQLite DB
+requirements.txt
 ```
 
-## 기여 방법
-1. 본 레포지토리를 포크합니다.
-2. 새로운 브랜치를 생성합니다.
-3. 변경 사항을 커밋하고 푸시합니다.
-4. Pull Request를 생성하여 기여합니다.
+## 참고
 
-## 라이선스
-이 프로젝트는 MIT 라이선스를 따릅니다.
-
+- API 엔드포인트는 `/upload`, `/report`를 사용합니다.
+- 환경 변수 이름은 `AZURE_FORM_RECOGNIZER_KEY`를 사용합니다.
+- 업로드 파일은 `./uploads` 경로에 저장되므로 실행 환경에 따라 해당 디렉터리 준비가 필요할 수 있습니다.
