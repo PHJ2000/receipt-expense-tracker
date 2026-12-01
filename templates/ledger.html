@@ -1,0 +1,11 @@
+{% extends 'base.html' %}{% block body %}
+<h1>지출대장 대조</h1>
+<section><form method="post" enctype="multipart/form-data">
+<label for="ledger">지출대장 CSV · UTF-8</label>
+<p>확정한 영수증을 거래일과 가맹점으로 찾고, 승인번호와 금액을 대조합니다.</p>
+<input id="ledger" name="ledger" type="file" accept=".csv" required><button>대조하기</button>
+<a href="{{ url_for('static', filename='sample-ledger.csv') }}" download>예시 대장 다운로드</a>
+</form></section>
+<h2>등록한 대장</h2>
+{% for b in books %}<p><a href="{{url_for('ledger.show', book=b.book)}}">{{b.start}} ~ {{b.end}} · {{b.n}}건 · {{b.book[:8]}}</a></p>{% else %}<p>아직 등록한 대장이 없습니다.</p>{% endfor %}
+{% endblock %}
