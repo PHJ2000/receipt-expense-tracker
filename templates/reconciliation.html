@@ -1,0 +1,11 @@
+{% extends 'base.html' %}{% block body %}
+<div class="line"><h1>대조 결과</h1><a href="{{url_for('ledger.download', book=book)}}">결과 CSV 다운로드</a></div>
+<p>{% for status,n in counts.items() %}{{status}} {{n}}건　{% endfor %}</p>
+<p>후보의 원본을 열어 확인한 뒤 연결하세요. 금액 차이는 연결 후에도 표시됩니다.</p>
+<div style="overflow-x:auto"><table><thead><tr><th>행</th><th>거래 내역</th><th>대장 금액</th><th>대조 상태</th><th>영수증</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{r.seq}}</td><td>{{r.merchant}}<br>{{r.day}}{% if r.approval %}<br>승인 {{r.approval}}{% endif %}</td><td>{{'{:,}'.format(r.amount)}}원</td><td>{{r.status}}</td><td>
+{% if r.match %}<a target="_blank" href="/receipt/{{r.match.id}}">#{{r.match.id}} · {{'{:,}'.format(r.match.amount)}}원</a>
+{% if r.chosen %}<form method="post" action="{{url_for('ledger.choose', book=book, seq=r.seq)}}"><button class="alt" name="receipt" value="0">연결 해제</button></form>{% endif %}
+{% else %}{% for x in r.options %}<form method="post" action="{{url_for('ledger.choose', book=book, seq=r.seq)}}"><a target="_blank" href="/receipt/{{x.id}}">#{{x.id}} · {{'{:,}'.format(x.amount)}}원 {{x.approval}}</a> <button name="receipt" value="{{x.id}}">연결</button></form>{% endfor %}{% endif %}
+</td></tr>{% endfor %}</tbody></table></div><p><a href="/ledger">대장 목록</a></p>
+{% endblock %}
