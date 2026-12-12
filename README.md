@@ -1,139 +1,65 @@
-# receipt-expense-tracker
+# 정산 노트
 
-## 신청 준비용 영수증 검토
+영수증을 한 장씩 확인하고 지출대장에서 빠진 증빙을 찾는 개인용 로컬 웹앱입니다. 한글·영문 OCR과 CSV 대조는 PC 안에서 처리합니다.
 
-Linux에서 `uv`와 `curl`을 준비한 뒤 아래 명령으로 실행합니다.
+![샘플 영수증과 확정 금액을 보여 주는 내역 화면](docs/workspace.png)
+
+## 실행
+
+Linux, uv, curl, sha256sum이 필요합니다. 초기 설치 때 Python 패키지와 Tesseract 언어 파일을 받습니다.
 
 ```sh
 ./setup_review.sh
 .venv/bin/python review_app.py
 ```
 
-브라우저에서 http://127.0.0.1:5087 을 열고 **가상 영수증으로 체험**을 선택하면 예시 이미지도 실제 OCR을 거칩니다. JPG/PNG를 직접 올릴 수도 있습니다. 한국어·영어 문자인식은 로컬 Tesseract에서 실행됩니다. 원본 대조 화면에서 가맹점, 거래일, 금액과 선택 항목인 승인번호를 수정하고 확정하면 CSV로 내보낼 수 있습니다. 미인식 항목은 직접 입력하며 동일 파일은 기존 기록으로 연결합니다. 다른 사진으로 찍은 동일 거래는 사람이 확인해야 합니다.
+[정산 노트 열기](http://127.0.0.1:5087)에서 **가상 영수증으로 체험**을 누릅니다. 샘플문구점 8,000원으로 인식되면 원본을 확인하고 **검토 완료 · 확정**을 누릅니다. 예시 데이터도 현재 장부에 저장됩니다. 실자료와 섞지 않으려면 처음부터 별도 폴더를 지정하세요.
 
-이 화면의 확정은 사용자 검토 완료를 뜻합니다. 세무기관 전송·발급은 별도 절차입니다. 데이터와 대조용 이미지는 `.local-review/review.sqlite3`에 보관하며 기존 지출 대시보드와 별도로 실행합니다. 검증은 `.venv/bin/python -m unittest test_review`로 실행합니다.
-
-
-receipt-expense-tracker는 영수증 이미지를 업로드하면 OCR로 정보를 추출하고, SQLite에 저장한 뒤 Flask API와 Streamlit 대시보드로 지출을 확인할 수 있는 프로젝트입니다.
-
-## 프로젝트 소개
-
-사용자가 영수증 파일을 업로드하면 Azure Form Recognizer를 통해 상점명, 거래 날짜, 총액, 품목 정보를 추출합니다.  
-추출한 데이터는 SQLite에 저장되며, 월별 지출 내역은 Streamlit 대시보드에서 확인할 수 있습니다.
-
-## 주요 기능
-
-- 영수증 파일 업로드
-- Azure Form Recognizer 기반 OCR 처리
-- OCR 결과를 SQLite에 저장
-- 월별 지출 합계 조회
-- 가맹점별 지출 집계
-- matplotlib 기반 리포트 이미지 생성
-- Streamlit 대시보드 제공
-
-## 실제 API
-
-### `POST /upload`
-
-업로드된 영수증 파일을 OCR 처리하고 DB에 저장합니다.
-
-요청:
-- `multipart/form-data`
-- 필드명: `file`
-
-응답 예시:
-
-```json
-{
-  "Merchant Name": "ABC Mart",
-  "Transaction Date": "2024-03-01",
-  "Total": 29.99,
-  "Items": [
-    {
-      "name": "Item A",
-      "price": 9.99
-    }
-  ]
-}
+```sh
+REVIEW_DATA="$HOME/receipt-demo" .venv/bin/python review_app.py
 ```
 
-### `GET /report?month=MM&year=YYYY`
+- JPG·PNG 한 장을 등록합니다. 전송 전체가 10MiB 이내이고 1,600만 화소 이하인 사진을 사용하세요. 가맹점, 거래일, 원 단위 금액, 선택 항목인 승인번호를 대조합니다. 보관 이미지는 최대 1800×2400의 JPEG 사본입니다. 원본은 별도로 보관하세요.
+- 동일 파일은 기존 기록을 엽니다. 같은 날 같은 가맹점에서 금액이나 승인번호가 겹치면 기존 거래를 열어 별도 결제인지 확인해야 합니다. 이 검사는 모든 중복을 찾을 수 없습니다.
+- 거래 월·가맹점·승인번호·상태로 조회합니다. 합계와 CSV는 검색 결과 전체 중 확정한 건만 포함합니다. 월 필터는 날짜가 없는 건을 제외합니다. CSV는 UTF-8 BOM이며 승인번호 열은 문자열로 가져오면 앞의 0을 보존할 수 있습니다.
+- **내용 정정**으로 사유를 남기면 이전 값과 한국 시각이 이력에 남습니다. 다른 창이 먼저 정정한 내역은 덮어쓰지 않습니다. 정정된 증빙의 수동 연결은 풀리고 대장 조회 시 다시 대조합니다.
 
-지정한 월의 지출 데이터를 집계해 반환합니다.
+## 대장 대조
 
-응답 예시:
+지출대장 대조에서 [예시 CSV](static/sample-ledger.csv)를 내려받습니다. UTF-8, 최대 5,000행으로 작성합니다. 가맹점·거래일(YYYY-MM-DD)·금액(원)은 필수이고 승인번호는 선택입니다. 예시에는 같은 거래가 두 번 들어 있어 샘플 영수증을 어느 행에 연결할지 고를 수 있습니다.
 
-```json
-{
-  "total_expense": 320.5,
-  "expense_by_merchant": {
-    "ABC Mart": 120.5,
-    "Coffee Shop": 200.0
-  },
-  "details": [],
-  "report_image": "report_2024_03.png"
-}
+같은 날·같은 가맹점 안에서 양쪽 승인번호가 다르면 후보에서 제외합니다. 일대일로 일치하는 승인번호를 먼저 연결하고 다음으로 금액이 양쪽에서 유일한 거래를 찾습니다. 금액 차이, 후보가 여러 개인 거래, 증빙 누락을 검토한 뒤 결과 CSV를 받습니다. 한 대장 안에서 한 영수증은 한 행에만 연결됩니다. 수동 연결은 해제할 수 있습니다. 같은 파일을 다시 올리면 기존 대장을 엽니다.
+
+## 보관과 복구
+
+기본 폴더는 `.local-review`입니다. 계정 인증과 파일 암호화가 없는 단일 사용자 도구이므로 개인 PC에서만 실행합니다. DB에는 사진, OCR 텍스트, 대장, 정정 이력이 있습니다. 백업과 CSV 접근 권한을 제한하세요. 이 앱은 증빙 검토용이며 외부 기관에 제출하지 않습니다.
+
+```sh
+.venv/bin/python backup.py .local-review/review.sqlite3 backups/november.sqlite3
+.venv/bin/python backup.py backups/november.sqlite3 recovery/review.sqlite3
+# 기존 앱을 종료한 후 복구본으로 실행
+REVIEW_DATA="$PWD/recovery" .venv/bin/python review_app.py
 ```
 
-## 기술 스택
+백업과 복구 모두 SQLite 일관성 검사를 거쳐 새 파일에만 기록합니다. 기존 파일을 교체하지 않습니다. 업그레이드 전에도 백업을 권합니다. 처음 열 때 기존 영수증에 정정 이력 테이블을 추가합니다.
 
-- Flask
-- Streamlit
-- SQLite
-- Azure Form Recognizer
-- matplotlib
-- python-dotenv
-
-## 실행 방법
-
-### 1. 패키지 설치
-
-```bash
-pip install -r requirements.txt
+```sh
+.venv/bin/python -m unittest discover -v
 ```
 
-### 2. 환경 변수 설정
+## 선택 기능 · Azure + Streamlit
 
-프로젝트 루트에 `.env` 파일을 생성합니다.
+별도 대시보드는 사용자가 전송을 누른 사진 또는 PDF를 Azure에 전송합니다. 비용과 개인정보 처리 조건을 확인하고 이용하세요. 오프라인 장부와 데이터가 섞이지 않습니다.
 
-```env
-AZURE_FORM_RECOGNIZER_ENDPOINT=<your_endpoint>
-AZURE_FORM_RECOGNIZER_KEY=<your_key>
+```sh
+uv venv --python 3.12 .venv-azure
+uv pip install --python .venv-azure/bin/python -r requirements.txt
+cp -n .env.example .env
+# .env에 AZURE_FORM_RECOGNIZER_ENDPOINT 및 AZURE_FORM_RECOGNIZER_KEY 설정
+.venv-azure/bin/python -m unittest azure_checks -v
+.venv-azure/bin/python app.py
+# 다른 터미널에서
+.venv-azure/bin/streamlit run streamlit_app.py --server.address 127.0.0.1
 ```
 
-### 3. Flask 서버 실행
-
-```bash
-python app.py
-```
-
-기본적으로 Flask 서버는 `http://localhost:5000`에서 실행됩니다.
-
-### 4. Streamlit 대시보드 실행
-
-```bash
-streamlit run streamlit_app.py
-```
-
-## 프로젝트 구조
-
-```text
-app.py            # Flask API
-streamlit_app.py  # Streamlit 대시보드
-expenses.db       # SQLite DB
-requirements.txt
-```
-
-## 참고
-
-- API 엔드포인트는 `/upload`, `/report`를 사용합니다.
-- 환경 변수 이름은 `AZURE_FORM_RECOGNIZER_KEY`를 사용합니다.
-- 업로드 파일은 `./uploads` 경로에 저장되므로 실행 환경에 따라 해당 디렉터리 준비가 필요할 수 있습니다.
-
-### 지출대장 대조
-
-검토 화면에서 영수증을 확정한 뒤 **지출대장 대조**에서 UTF-8 CSV를 올립니다. 필수 열은 가맹점, 거래일(YYYY-MM-DD), 금액(원)이며 승인번호는 선택입니다. 예시 대장에는 가상 영수증과 같은 거래 두 줄이 있습니다. 영수증 한 장을 확정한 뒤 예시 대장을 올리면 두 후보를 확인하고 한 행에만 연결할 수 있습니다.
-
-같은 날·같은 가맹점 안에서 승인번호가 일대일로 일치하는 거래를 먼저 연결하고 금액을 비교합니다. 그다음 금액이 양쪽에서 유일한 거래를 연결합니다. 양쪽에 승인번호가 있는데 서로 다르면 후보에서 제외합니다. 금액만 다른 후보나 여러 행에 걸친 후보는 원본을 검토한 뒤 수동으로 연결합니다. 한 대장 안에서 한 영수증은 한 행에만 배정됩니다. 수동 연결 해제와 같은 파일 재업로드를 지원하며 결과 CSV에는 대장 금액, 연결한 영수증 금액, 차액이 포함됩니다. 다른 대장은 별도 대조 단위입니다.
-
-검증: `.venv/bin/python -m unittest test_review test_ledger`.
+API는 127.0.0.1:5000에서 POST /upload (file)와 GET /report?month=01&year=2026을 제공합니다. 한 장에 한 거래, 동일 통화 기준입니다. 기본 저장소는 `.local-azure/expenses.db`입니다. 기존 루트의 expenses.db는 자동으로 가져오지 않습니다. 이전 데이터를 이어 쓰려면 앱 종료 후 백업한 기존 파일을 비어 있는 새 폴더에 복사하고 AZURE_RECEIPT_DATA에 해당 폴더를 지정합니다. Azure 테스트는 모의 응답을 사용합니다.

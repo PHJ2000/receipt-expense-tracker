@@ -1,4 +1,53 @@
-{% extends 'base.html' %}{% block body %}
-<div class="line"><h1>영수증 내역</h1><a href="/ledger">지출대장 대조 →</a></div><section><form method="post" action="/upload" enctype="multipart/form-data"><label for="receipt">영수증 이미지 · JPG / PNG</label><input id="receipt" name="receipt" type="file" accept="image/jpeg,image/png" required><button>문자 인식하기</button></form><form method="post" action="/upload"><button name="sample" value="1" class="alt">가상 영수증으로 체험</button></form></section>
-<div class="line"><h2>검토 대기 {{ rows|rejectattr('confirmed')|list|length }}건 · 확정 {{ rows|selectattr('confirmed')|list|length }}건</h2>{% if rows|selectattr('confirmed')|list %}<a href="/export.csv">확정 내역 CSV ↓</a>{% endif %}</div>
-{% if rows %}<table><thead><tr><th>가맹점</th><th>거래일</th><th>금액</th><th>상태</th></tr></thead><tbody>{% for r in rows %}<tr><td><a href="/receipt/{{r.id}}">{{ r.merchant or '가맹점 확인 필요' }}</a></td><td>{{r.day or '미인식'}}</td><td>{{r.amount or '—'}}</td><td>{{'확정' if r.confirmed else '검토 대기'}}</td></tr>{% endfor %}</tbody></table>{% else %}<p>영수증을 추가하면 이곳에서 검토할 수 있습니다.</p>{% endif %}{% endblock %}
+{% extends 'base.html' %}
+{% block body %}
+<div class="line intro">
+  <h1>영수증 내역</h1>
+  <form method="post" action="/upload"><button name="sample" value="1" class="alt">가상 영수증으로 체험</button></form>
+</div>
+<form class="uploader" method="post" action="/upload" enctype="multipart/form-data">
+  <div><label for="receipt">영수증 추가</label><small>JPG 또는 PNG · 10MB 이하</small></div>
+  <input id="receipt" name="receipt" type="file" accept="image/jpeg,image/png" required>
+  <button>문자 인식하기</button>
+</form>
+<form class="filters" method="get" role="search">
+  <label>거래 월<input type="month" name="month" value="{{filters.month}}"></label>
+  <label>가맹점 또는 승인번호<input name="q" type="search" maxlength="100" placeholder="검색어 입력" value="{{filters.q}}"></label>
+  <label>상태<select name="state">
+    {% for value,label in [('', '전체'),('open','검토 대기'),('done','확정')] %}
+    <option value="{{value}}" {% if value == filters.state %}selected{% endif %}>{{label}}</option>
+    {% endfor %}
+  </select></label>
+  <button>조회</button><a href="/">초기화</a>
+</form>
+<section class="results">
+  <div class="line summary">
+    <div><small>조회한 확정 금액</small><strong>{{'{:,}'.format(totals.amount)}}<span>원</span></strong></div>
+    <div class="counts"><span>검토 대기 <b>{{totals.pending}}</b>건</span><span>확정 <b>{{totals.done}}</b>건</span></div>
+    {% if totals.done %}<a class="button alt" href="{{ url_for('export', **filters) }}">확정 내역 CSV ↓</a>{% endif %}
+  </div>
+  {% if rows %}
+    <div class="table-wrap"><table class="receipts">
+      <thead><tr><th>가맹점</th><th>거래일</th><th>승인번호</th><th class="num">금액</th><th>상태</th></tr></thead>
+      <tbody>{% for r in rows %}
+        <tr>
+          <td><a href="/receipt/{{r.id}}">{{ r.merchant or '가맹점 확인 필요' }}</a></td>
+          <td>{{r.day or '미인식'}}</td><td>{{r.approval or '—'}}</td>
+          <td class="num">{{'{:,}원'.format(r.amount|int) if r.amount else '—'}}</td>
+          <td><span class="tag {{ 'done' if r.confirmed }}">{{'확정' if r.confirmed else '검토 대기'}}</span></td>
+        </tr>
+      {% endfor %}</tbody>
+    </table></div>
+  {% elif filters.month or filters.q or filters.state %}
+    <div class="empty"><h2>조건에 맞는 영수증이 없습니다</h2><a href="/">전체 내역 보기</a></div>
+  {% else %}
+    <div class="empty"><h2>첫 영수증을 추가해 보세요</h2><p>인식한 내용과 원본을 대조한 뒤 확정하면 합계에 반영됩니다.</p></div>
+  {% endif %}
+  {% if pages > 1 %}
+    <nav class="pages" aria-label="목록 페이지">
+      {% if page > 1 %}<a href="{{url_for('index', page=page-1, **filters)}}">← 이전</a>{% endif %}
+      {{page}} / {{pages}}
+      {% if page < pages %}<a href="{{url_for('index', page=page+1, **filters)}}">다음 →</a>{% endif %}
+    </nav>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 cd "$(dirname "$0")"
 uv venv --allow-existing --python 3.12 .venv
-uv pip install --python .venv/bin/python 'flask==3.1.3' 'Pillow==13.0.0' 'tesserocr==2.13.0'
+uv pip install --python .venv/bin/python 'flask==3.1.3' 'Pillow==13.0.0' 'tesserocr==2.13.0' 'waitress==3.0.2'
 mkdir -p .local-review/tessdata
 cd .local-review/tessdata
 for lang in eng kor; do

@@ -1,1 +1,49 @@
-{% extends 'base.html' %}{% block body %}<h1>{{ '확정된 영수증' if row.confirmed else '원본 대조' }}</h1><div class="grid"><section><a href="/receipt/{{row.id}}/image" target="_blank"><img src="/receipt/{{row.id}}/image" alt="등록한 영수증"></a></section><section><form method="post" action="/receipt/{{row.id}}/confirm"><fieldset {{ 'disabled' if row.confirmed }}><label>가맹점명<input name="merchant" value="{{values.merchant}}" required maxlength="120"></label><label>거래일<input type="date" name="day" value="{{values.day}}" required></label><label>결제 금액 (원)<input name="amount" inputmode="numeric" pattern="[0-9]{1,12}" value="{{values.amount}}" required></label><label>승인번호 (영수증에 있는 경우)<input name="approval" maxlength="30" value="{{values.approval}}"></label>{% if not row.confirmed %}<button>검토 완료 · 확정</button>{% endif %}</fieldset></form><details><summary>OCR 인식 원문</summary><pre>{{row.raw_text or '인식된 글자가 없습니다.'}}</pre></details></section></div><p><a href="/">내역으로 돌아가기</a></p>{% endblock %}
+{% extends 'base.html' %}
+{% block title %}영수증 #{{row.id}}{% endblock %}
+{% block body %}
+<div class="line intro">
+  <h1>{{ '확정 내용 정정' if editing else ('확정된 영수증' if row.confirmed else '원본 대조') }}</h1>
+  <a href="/">내역으로 돌아가기</a>
+</div>
+<div class="grid">
+  <section>
+    <div class="line"><h2>영수증 #{{row.id}}</h2><a href="/receipt/{{row.id}}/image" target="_blank" rel="noopener">크게 보기 ↗</a></div>
+    <img class="scan" src="/receipt/{{row.id}}/image" alt="등록한 영수증">
+    <details><summary>OCR 인식 원문</summary><pre>{{row.raw_text or '인식된 글자가 없습니다.'}}</pre></details>
+  </section>
+  <section>
+    <form method="post" action="/receipt/{{row.id}}/{{ 'correct' if editing else 'confirm' }}">
+      <fieldset {% if row.confirmed and not editing %}disabled{% endif %}>
+        <legend>거래 정보</legend>
+        <label>가맹점명<input name="merchant" value="{{values.merchant}}" required maxlength="120"></label>
+        <label>거래일<input type="date" name="day" value="{{values.day}}" required></label>
+        <label>결제 금액 (원)<input name="amount" inputmode="numeric" maxlength="15" value="{{values.amount}}" required></label>
+        <label>승인번호 (선택)<input name="approval" maxlength="30" value="{{values.approval}}"></label>
+        {% if editing %}
+          <input type="hidden" name="revision" value="{{changes|length}}">
+          <label>정정 사유<input name="reason" value="{{reason}}" maxlength="250" required></label>
+          <p>이전 내용은 이력에 남습니다. 대장 수동 연결은 해제되며 자동 대조는 새 값으로 다시 계산합니다.</p>
+        {% endif %}
+        {% if matches %}
+          <div class="warning" role="alert">
+            <h2>같은 거래일 수 있습니다</h2>
+            {% for m in matches %}<a target="_blank" rel="noopener" href="/receipt/{{m.id}}">#{{m.id}} · {{m.merchant}} · {{'{:,}'.format(m.amount|int)}}원 ↗</a><br>{% endfor %}
+            <label><input type="checkbox" name="distinct" value="{{fingerprint}}" required>별개의 거래임을 확인했습니다.</label>
+          </div>
+        {% endif %}
+        {% if editing %}<button>정정 저장</button> <a href="/receipt/{{row.id}}">취소</a>
+        {% elif not row.confirmed %}<button>검토 완료 · 확정</button>{% endif %}
+      </fieldset>
+    </form>
+    {% if row.confirmed and not editing %}<a href="?edit=1" class="button">내용 정정</a>{% endif %}
+    {% if changes %}
+    <h2>정정 이력 · {{changes|length}}회</h2>
+    {% for change in changes %}
+      <details>
+        <summary>{{change.kst}} (한국 시간) · {{change.reason}}</summary>
+        <p>변경 전 · {{change.merchant}} · {{change.day}} · {{'{:,}'.format(change.amount|int)}}원 · 승인 {{change.approval or '—'}}</p>
+      </details>
+    {% endfor %}{% endif %}
+  </section>
+</div>
+{% endblock %}

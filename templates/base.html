@@ -1,1 +1,24 @@
-<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>영수증 검토</title><link rel="stylesheet" href="{{ url_for('static',filename='review.css') }}"><main><header><a href="/">영수증 검토</a><span>신청 준비 자료</span></header>{% for msg in get_flashed_messages() %}<p role="status">{{ msg }}</p>{% endfor %}{% block body %}{% endblock %}</main></html>
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{% block title %}영수증 검토{% endblock %} · 정산 노트</title>
+  <link rel="stylesheet" href="{{ url_for('static',filename='review.css') }}">
+  <link rel="icon" href="{{ url_for('static',filename='receipt.svg') }}">
+</head>
+<body>
+  <header><div class="shell">
+    <a class="brand" href="/"><img width="32" height="32" alt="" src="{{ url_for('static',filename='receipt.svg') }}">정산 노트</a>
+    <nav aria-label="작업">
+      <a href="/" {{ 'aria-current=page' if not request.blueprint }}>영수증</a>
+      <a href="/ledger" {{ 'aria-current=page' if request.blueprint }}>지출대장 대조</a>
+    </nav>
+    <span class="local">내 컴퓨터에 저장</span>
+  </div></header>
+  <main class="shell">
+    {% for msg in get_flashed_messages() %}<p role="status">{{ msg }}</p>{% endfor %}
+    {% block body %}{% endblock %}
+  </main>
+</body>
+</html>
