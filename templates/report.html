@@ -1,0 +1,61 @@
+{% extends 'base.html' %}
+{% from 'parts.html' import filterbar,pages_nav %}
+{% block title %}지출 보고서{% endblock %}
+{% block body %}
+<div class="intro line"><h1>지출 보고서</h1>
+{% if n and n<=500 %}<a class="btn border" href="{{url_for('statements.summary',print=1,**filters)}}" target="_blank" rel="noopener">{{icon('print')}}인쇄 미리 보기</a>{% endif %}</div>
+<section class="panel">{{filterbar(filters,projects,True)}}</section>
+{% if n %}
+<div class="analysis">
+  <div class="side">
+    <section class="balance"><p>{{first}} ~ {{last}}</p>
+      <strong class="{{'wide' if total >= 100000000}}">{{'{:,}'.format(total)}}<span>원</span></strong>
+      <div class="counts"><span>확정한 지출 <b>{{n}}건</b></span></div>
+    </section>
+    <section class="panel">
+      <h2>내보내기</h2>
+      <form method="post" class="entry" action="{{url_for('statements.download',**filters)}}">
+        <input type="hidden" name="fingerprint" value="{{fingerprint}}">
+        <p>조회한 확정 내역 {{n}}건과 분류·프로젝트·거래 월별 요약을 모두 담습니다.</p>
+        <label class="check"><input type="checkbox" name="private" value="1">승인번호·용도 포함</label>
+        <button name="format" value="xlsx">{{icon('down')}}엑셀 보고서</button>
+        <details>
+          <summary>사진도 함께 내보내기</summary>
+          <p>사진에는 개인정보가 남아 있을 수 있습니다. 엑셀과 사진 사본은 암호화되지 않습니다. 최대 250장 · 256MiB</p>
+          {% if n<=250 %}
+            <label class="check"><input name="images" type="checkbox" value="1">영수증 사진을 포함합니다.</label>
+            <button name="format" value="zip" class="soft">{{icon('down')}}엑셀과 사진 ZIP</button>
+          {% else %}<p>조회 기간 또는 프로젝트로 범위를 좁혀 주세요.</p>{% endif %}
+        </details>
+      </form>
+    </section>
+  </div>
+  <section class="panel graphs">
+    {% for key,label in [('categories','분류별 지출'),('teams','프로젝트별 지출'),('months','거래 월별 지출')] %}
+      {% set items=summary[key] %}
+      {% macro chart(data) %}
+        {% for item in data %}
+        <div class="bar">
+          <b>{{item.label}}</b>
+          <meter aria-label="{{item.label}} 비중" value="{{item.share}}" min="0" max="1"></meter>
+          <span>{{'%.1f'|format(item.share*100)}}%</span><strong>{{item.amount|won}}</strong>
+        </div>
+        {% endfor %}
+      {% endmacro %}
+      <div>
+        <h2>{{label}} <span>{{items|length}}개</span></h2>
+        {{chart(items[:6])}}
+        {% if items|length>6 %}<details><summary>나머지 {{items|length-6}}개</summary>{{chart(items[6:])}}</details>{% endif %}
+      </div>
+    {% endfor %}
+  </section>
+</div>
+<section class="panel">
+  <div class="line registry"><h2>확정한 지출 <span>{{n}}건</span></h2><a href="{{url_for('index',**dict(filters,state='done'))}}">영수증 검토로 이동</a></div>
+  {% include 'detail_table.html' %}
+  {{pages_nav('statements.summary',page,pages,filters)}}
+</section>
+{% else %}
+<section class="panel empty">{{icon('report')}}<h2>보고서에 표시할 지출이 없습니다.</h2><p>조건을 바꾸거나 영수증을 확정해 주세요.</p><a href="/">영수증 내역</a></section>
+{% endif %}
+{% endblock %}

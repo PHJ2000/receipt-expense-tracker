@@ -1,9 +1,12 @@
+"""One-to-one reconciliation without enumerating every pair in a busy shop."""
+
+from __future__ import annotations
+
 import csv
 import hashlib
 import io
-import re
+import json
 from collections import Counter, defaultdict
-from datetime import date
 
 from flask import (
     Blueprint,
@@ -16,43 +19,58 @@ from flask import (
     url_for,
 )
 
-HEADERS = ("가맹점", "거래일", "금액(원)", "승인번호")
+from imports import COLUMNS, HEADERS, parse_ledger
+from workspace import ACTIVE, JOINED, key, quote_cell
+
+STATES = ("일치", "금액 불일치", "수동 확인", "금액 차이 후보", "증빙 누락")
+PER_PAGE = 32
+MAX_OPTIONS = 15
 
 
-def parse_ledger(content):
-    reader = csv.DictReader(
-        io.StringIO(content.decode("utf-8-sig"), newline=""), strict=True
+class Buckets:
+    def __init__(self, rows):
+        self.all = defaultdict(list)
+        self.by_code = defaultdict(list)
+        for row in rows:
+            group = (row["day"], key(row["merchant"]))
+            code = row["approval"].upper()
+            for amount in (None, row["amount"]):
+                self.all[group, amount].append(row)
+                self.by_code[group, amount, code].append(row)
+
+    def find(self, row, match):
+        group = (row["day"], key(row["merchant"]))
+        code = row["approval"].upper()
+        if match == "승인번호":
+            return (self.by_code.get((group, None, code), ()),) if code else ()
+        amount = row["amount"] if match == "금액" else None
+        if not code:
+            return (self.all.get((group, amount), ()),)
+        return (
+            self.by_code.get((group, amount, code), ()),
+            self.by_code.get((group, amount, ""), ()),
+        )
+
+    def unique(self, row, match):
+        lists = self.find(row, match)
+        if sum(map(len, lists)) == 1:
+            return next(items[0] for items in lists if items)
+        return None
+
+
+def compatible(a, b):
+    return (
+        a["day"] == b["day"]
+        and key(a["merchant"]) == key(b["merchant"])
+        and (
+            not a["approval"]
+            or not b["approval"]
+            or a["approval"].upper() == b["approval"].upper()
+        )
     )
-    headers = reader.fieldnames or []
-    if not set(HEADERS[:3]).issubset(headers) or len(headers) != len(set(headers)):
-        raise ValueError("필수 열: 가맹점, 거래일, 금액(원). 선택 열: 승인번호.")
-    rows = []
-    for row in reader:
-        if len(rows) >= 5000:
-            raise ValueError(
-                "한 번에 5,000행까지 대조할 수 있습니다. 대장을 나눠 주세요."
-            )
-        merchant, day, amount, approval = [(row.get(k) or "").strip() for k in HEADERS]
-        try:
-            day = date.fromisoformat(day).isoformat()
-            if not re.fullmatch(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)", amount):
-                raise ValueError
-            amount = int(amount.replace(",", ""))
-            if None in row or not (
-                0 < amount < 10**12 and 0 < len(merchant) <= 120 and len(approval) <= 30
-            ):
-                raise ValueError
-        except ValueError:
-            raise ValueError(
-                f"{reader.line_num}행의 가맹점·날짜·금액·승인번호를 확인하세요."
-            ) from None
-        rows.append((merchant, day, amount, approval))
-    if not rows:
-        raise ValueError("거래 행이 없습니다.")
-    return rows
 
 
-def reconcile(con, book):
+def reconcile(con, book, focus=None):
     rows = [
         dict(r)
         for r in con.execute(
@@ -61,63 +79,80 @@ def reconcile(con, book):
     ]
     if not rows:
         abort(404)
-    groups = defaultdict(list)
-    for r in con.execute(
-        "SELECT id, merchant, day, CAST(amount AS INTEGER) AS amount, approval FROM receipts WHERE confirmed=1"
-    ):
-        groups[(r["day"], r["merchant"].strip().casefold())].append(dict(r))
-    used = {r["chosen"] for r in rows if r["chosen"] is not None}
-    comparisons = 0
+    items = {
+        r["id"]: dict(r)
+        for r in con.execute(
+            f"""
+        SELECT id, merchant, day, CAST(amount AS INTEGER) AS amount, approval FROM {JOINED}
+          WHERE confirmed=1 AND {ACTIVE} AND day BETWEEN ? AND ? ORDER BY id""",
+            (min(r["day"] for r in rows), max(r["day"] for r in rows)),
+        )
+    }
+    used = set()
     for r in rows:
-        group = groups[r["day"], r["merchant"].casefold()]
-        comparisons += len(group)
-        if comparisons > 50000:
-            abort(422, "같은 날 동일 가맹점의 거래가 많습니다. 대장을 나눠 주세요.")
-        r["options"] = [
-            x
-            for x in group
-            if not (
-                r["approval"]
-                and x["approval"]
-                and r["approval"].upper() != x["approval"].upper()
+        candidate = items.get(r["chosen"])
+        valid = candidate and compatible(r, candidate)
+        r["match"] = candidate if valid else None
+        r["method"] = "직접 연결" if valid else ""
+        if valid:
+            used.add(candidate["id"])
+    # A candidate must be unique on both sides within the same pass.
+    for method in ("승인번호", "금액"):
+        free = [r for r in rows if not r["match"]]
+        left = Buckets(free)
+        right = Buckets(x for i, x in items.items() if i not in used)
+        for row in free:
+            item = right.unique(row, method)
+            if item and left.unique(item, method) is row:
+                row["match"] = item
+                row["method"] = method
+                used.add(item["id"])
+    open_items = Buckets(x for i, x in items.items() if i not in used)
+    for row in rows:
+        row["options"] = []
+        row["available"] = 0
+        if row["match"]:
+            row["status"] = (
+                "일치" if row["amount"] == row["match"]["amount"] else "금액 불일치"
             )
-        ]
-        r["match"] = next((x for x in group if x["id"] == r["chosen"]), None)
-    # An approval match takes precedence over another row's amount-only match.
-    for check_approval in (True, False):
-        edges = {}
-        for r in rows:
-            if r["match"]:
-                continue
-            options = [x for x in r["options"] if x["id"] not in used]
-            if check_approval:
-                options = [
-                    x
-                    for x in options
-                    if r["approval"] and x["approval"].upper() == r["approval"].upper()
-                ]
-            else:
-                options = [x for x in options if x["amount"] == r["amount"]]
-            edges[r["seq"]] = options
-        counts = Counter(x["id"] for options in edges.values() for x in options)
-        for r in rows:
-            options = edges.get(r["seq"], [])
-            if len(options) == 1 and counts[options[0]["id"]] == 1:
-                r["match"] = options[0]
-                used.add(options[0]["id"])
-    for r in rows:
-        r["options"] = [x for x in r["options"] if x["id"] not in used]
-        if r["match"]:
-            r["status"] = (
-                "일치" if r["amount"] == r["match"]["amount"] else "금액 불일치"
-            )
-        elif not r["options"]:
-            r["status"] = "증빙 누락"
-        elif len(r["options"]) == 1 and r["options"][0]["amount"] != r["amount"]:
-            r["status"] = "금액 차이 후보"
+            continue
+        candidates = open_items.find(row, "후보")
+        count = sum(map(len, candidates))
+        row["available"] = count
+        if not count:
+            row["status"] = "증빙 누락"
+        elif count == 1 and open_items.unique(row, "후보")["amount"] != row["amount"]:
+            row["status"] = "금액 차이 후보"
         else:
-            r["status"] = "수동 확인"
+            row["status"] = "수동 확인"
+        if focus is not None:
+            item = items.get(focus)
+            if item and focus not in used and compatible(row, item):
+                row["options"] = [item]
+        else:
+            for group in candidates:
+                row["options"].extend(group[: MAX_OPTIONS - len(row["options"])])
     return rows
+
+
+def choose_filters():
+    status = request.args.get("result", "")
+    q = request.args.get("q", "").strip()
+    page = max(1, request.args.get("page", 1, type=int))
+    evidence = request.args.get("evidence", "").strip()
+    if (
+        status
+        and status not in STATES
+        or len(q) > 100
+        or (
+            evidence
+            and (
+                not evidence.isascii() or not evidence.isdecimal() or len(evidence) > 16
+            )
+        )
+    ):
+        abort(400)
+    return {"result": status, "q": q, "page": page, "evidence": evidence}
 
 
 def ledger_routes(db):
@@ -129,64 +164,132 @@ def ledger_routes(db):
             if request.method == "POST":
                 file = request.files.get("ledger")
                 if file:
-                    content = file.read()
                     try:
-                        rows = parse_ledger(content)
+                        raw = file.read()
+                        label = request.form.get("label", "").strip()
+                        if len(label) > 80 or any(ord(c) < 32 for c in label):
+                            raise ValueError("대장 이름은 80자까지 입력하세요.")
+                        mapping = {
+                            v: request.form.get(v, "").strip()
+                            for v in COLUMNS
+                            if request.form.get(v, "").strip()
+                        }
+                        rows = parse_ledger(raw, mapping)
                     except UnicodeDecodeError:
                         flash("대장을 UTF-8 CSV로 다시 저장해 주세요.")
                     except (ValueError, csv.Error) as error:
                         flash(str(error))
                     else:
-                        book = hashlib.sha256(content).hexdigest()
-                        con.executemany(
-                            "INSERT OR IGNORE INTO ledger_rows VALUES(?,?,?,?,?,?,NULL)",
-                            ((book, i, *row) for i, row in enumerate(rows, 1)),
-                        )
+                        digest = hashlib.sha256(raw)
+                        if mapping:
+                            digest.update(
+                                b"\0columns\0"
+                                + json.dumps(mapping, sort_keys=True).encode()
+                            )
+                        book = digest.hexdigest()
+                        con.execute("BEGIN IMMEDIATE")
+                        if con.execute(
+                            "select 1 from ledger_rows where book=? limit 1", (book,)
+                        ).fetchone():
+                            flash(
+                                "이미 등록한 대장입니다. 기존 대조 결과를 열었습니다."
+                            )
+                        else:
+                            con.executemany(
+                                "INSERT INTO ledger_rows VALUES(?,?,?,?,?,?,NULL)",
+                                ((book, i, *row) for i, row in enumerate(rows, 1)),
+                            )
+                            con.execute(
+                                "INSERT INTO ledger_info(book,label) VALUES(?,?)",
+                                (book, label),
+                            )
                         return redirect(url_for(".show", book=book))
                 else:
-                    flash("CSV 파일을 선택하세요.")
-            books = con.execute(
-                "SELECT book,count(*) AS n,min(day) AS start,max(day) AS end FROM ledger_rows GROUP BY book ORDER BY max(rowid) DESC"
-            ).fetchall()
+                    flash("대장 파일을 선택하세요.")
+            books = con.execute("""SELECT l.book,count(*) n,min(day) start,max(day) end,
+               sum(amount) total, count(chosen) linked,coalesce(i.label,'') label FROM ledger_rows l LEFT JOIN ledger_info i ON l.book=i.book
+                GROUP BY l.book ORDER BY max(l.rowid) DESC""").fetchall()
         return render_template("ledger.html", books=books)
 
     @bp.get("/ledger/<book>")
     def show(book):
+        filters = choose_filters()
+        focus = filters["evidence"]
         with db() as con:
-            rows = reconcile(con, book)
+            con.execute("BEGIN")
+            rows = reconcile(con, book, int(focus) if focus else None)
+            meta = con.execute(
+                "select label from ledger_info where book=?", (book,)
+            ).fetchone()
+        counts = Counter(r["status"] for r in rows)
+        q = key(filters["q"])
+        found = [
+            r
+            for r in rows
+            if (not filters["result"] or r["status"] == filters["result"])
+            and (
+                not q
+                or any(
+                    q in key(str(r[k]))
+                    for k in ("merchant", "day", "approval", "amount")
+                )
+            )
+        ]
+        pages = max(1, (len(found) + PER_PAGE - 1) // PER_PAGE)
+        page = min(filters.pop("page"), pages)
         return render_template(
             "reconciliation.html",
             book=book,
-            rows=rows,
-            counts=Counter(r["status"] for r in rows),
+            label=meta[0] if meta else "",
+            counts=counts,
+            rows=found[(page - 1) * PER_PAGE : page * PER_PAGE],
+            page=page,
+            pages=pages,
+            states=STATES,
+            n=len(rows),
+            found=len(found),
+            total=sum(r["amount"] for r in rows),
+            matched=sum(r["amount"] for r in rows if r["status"] == "일치"),
+            filters=filters,
         )
 
     @bp.post("/ledger/<book>/<int:seq>")
     def choose(book, seq):
+        rid = request.form.get("receipt", type=int)
+        filters = choose_filters()
         with db() as con:
             con.execute("BEGIN IMMEDIATE")
-            row = next((r for r in reconcile(con, book) if r["seq"] == seq), None)
+            row = next((r for r in reconcile(con, book, rid) if r["seq"] == seq), None)
             if row is None:
                 abort(404)
-            rid = request.form.get("receipt", type=int)
-            if rid == 0 and row["chosen"]:
+            if (
+                rid == 0
+                and row["chosen"]
+                and request.form.get("old", row["chosen"], type=int) == row["chosen"]
+            ):
                 con.execute(
                     "UPDATE ledger_rows SET chosen=NULL WHERE book=? AND seq=?",
                     (book, seq),
                 )
+                flash("수동 연결을 해제하고 다시 대조했습니다.")
             elif rid in {x["id"] for x in row["options"]} and not row["match"]:
-                con.execute(
-                    "UPDATE ledger_rows SET chosen=? WHERE book=? AND seq=?",
-                    (rid, book, seq),
-                )
+                current = row["options"][0]
+                if request.form.get("snapshot", proof(current)) != proof(current):
+                    flash("영수증이 변경됐습니다. 원본과 금액을 다시 확인하세요.")
+                else:
+                    con.execute(
+                        "UPDATE ledger_rows SET chosen=? WHERE book=? AND seq=?",
+                        (rid, book, seq),
+                    )
+                    flash(f"{seq}행에 영수증 #{rid}을 연결했습니다.")
             else:
                 flash("후보 상태가 변경되었습니다. 새 목록을 확인하세요.")
-        return redirect(url_for(".show", book=book))
+        return redirect(url_for(".show", book=book, **filters))
 
     @bp.get("/ledger/<book>/result.csv")
     def download(book):
-        output = io.StringIO()
-        writer = csv.writer(output)
+        out = io.StringIO()
+        writer = csv.writer(out)
         writer.writerow(
             [
                 *HEADERS,
@@ -194,9 +297,11 @@ def ledger_routes(db):
                 "연결된 영수증",
                 "영수증 금액(원)",
                 "금액차이(영수증-대장)",
+                "연결 근거",
             ]
         )
         with db() as con:
+            con.execute("BEGIN")
             for row in reconcile(con, book):
                 match = row["match"]
                 fields = [
@@ -208,20 +313,17 @@ def ledger_routes(db):
                     match["id"] if match else "",
                     match["amount"] if match else "",
                     match["amount"] - row["amount"] if match else "",
+                    row["method"],
                 ]
-                writer.writerow(
-                    [
-                        "'" + v
-                        if isinstance(v, str)
-                        and v.lstrip().startswith(("=", "+", "-", "@"))
-                        else v
-                        for v in fields
-                    ]
-                )
+                writer.writerow(list(map(quote_cell, fields)))
         return Response(
-            output.getvalue().encode("utf-8-sig"),
+            out.getvalue().encode("utf-8-sig"),
             mimetype="text/csv",
             headers={"Content-Disposition": "attachment; filename=reconciliation.csv"},
         )
+
+    @bp.app_template_global()
+    def proof(item):
+        return hashlib.sha256(json.dumps(item, sort_keys=True).encode()).hexdigest()
 
     return bp

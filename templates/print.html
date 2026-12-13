@@ -1,0 +1,19 @@
+{% extends 'base.html' %}
+{% block title %}지출 보고서 인쇄{% endblock %}
+{% block body %}
+<article class="panel print">
+  <div class="line"><h1>지출 보고서</h1><button type="button" id="print" class="js-only">{{icon('print')}}인쇄</button></div>
+  <div class="line headline"><p>{{first}} ~ {{last}} · 확정 {{n}}건</p><strong>{{total|won}}</strong></div>
+  <section><h2>분류별 지출</h2>
+    <div class="groups">
+    {% for item in summary.categories %}
+      <div><b>{{item.label}} · {{item.n}}건</b> {{item.amount|won}}</div>
+    {% endfor %}
+    </div>
+  </section>
+  {% set printing=true %}
+  <h2>영수증 목록</h2>
+  {% include 'detail_table.html' %}
+  <p class="end">정산 노트 · 선택한 확정 건만 포함한 검토용 보고서입니다.</p>
+</article>
+{% endblock %}

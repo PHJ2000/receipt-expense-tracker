@@ -3,12 +3,12 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
 uv venv --allow-existing --python 3.12 .venv
-uv pip install --python .venv/bin/python 'flask==3.1.3' 'Pillow==13.0.0' 'tesserocr==2.13.0' 'waitress==3.0.2'
+uv pip install --python .venv/bin/python --require-hashes -r requirements-review.lock
 mkdir -p .local-review/tessdata
 cd .local-review/tessdata
 for lang in eng kor; do
   if [[ ! -s "$lang.traineddata" ]]; then
-    curl -fsSL "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/$lang.traineddata" -o "$lang.tmp"
+    curl -fsSL "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/$lang.traineddata" -o "$lang.tmp"
     mv "$lang.tmp" "$lang.traineddata"
   fi
 done

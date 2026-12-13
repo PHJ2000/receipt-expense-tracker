@@ -8,3 +8,11 @@ uploads/
 backups/
 recovery/
 .venv-azure/
+
+/build/
+/dist/
+/release/
+*.spec
+*.rsn
+*.sqlite
+.*venv*/

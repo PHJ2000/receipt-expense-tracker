@@ -1,11 +1,43 @@
-{% extends 'base.html' %}{% block body %}
-<h1>지출대장 대조</h1>
-<section><form method="post" enctype="multipart/form-data">
-<label for="ledger">지출대장 CSV · UTF-8</label>
-<p>확정한 영수증을 거래일과 가맹점으로 찾고, 승인번호와 금액을 대조합니다.</p>
-<input id="ledger" name="ledger" type="file" accept=".csv" required><button>대조하기</button>
-<a href="{{ url_for('static', filename='sample-ledger.csv') }}" download>예시 대장 다운로드</a>
-</form></section>
-<h2>등록한 대장</h2>
-{% for b in books %}<p><a href="{{url_for('ledger.show', book=b.book)}}">{{b.start}} ~ {{b.end}} · {{b.n}}건 · {{b.book[:8]}}</a></p>{% else %}<p>아직 등록한 대장이 없습니다.</p>{% endfor %}
+{% extends 'base.html' %}
+{% block title %}지출대장 대조{% endblock %}
+{% block body %}
+<div class="line intro"><h1>지출대장 대조</h1>
+  <a class="btn border" href="/static/sample-ledger.csv" download>{{icon('down')}}예시 대장 다운로드</a>
+</div>
+<div class="split">
+  <section class="panel">
+    <h2>대장 등록</h2>
+    <form class="entry" method="post" enctype="multipart/form-data">
+      <label for="ledger">지출대장 CSV 또는 XLSX<input id="ledger" name="ledger" type="file" accept=".csv,.xlsx" required></label>
+      <p>최대 5,000행 · 64열 · 10MiB. 거래일, 가맹점과 원화 지출 금액이 필요합니다. 승인번호는 선택입니다.</p>
+      <label>대장 이름 (선택)<input name="label" maxlength="80" placeholder="예) 11월 운영비"></label>
+      <details><summary>열 이름 직접 지정</summary>
+        <p>빈칸은 자동 인식합니다. 사용할 열의 첫 줄 내용을 그대로 입력하세요. 승인번호를 무시하려면 - 를 입력하세요.</p>
+        <div class="pair">
+          {% for field,label,hint in [('merchant','가맹점','사용처'),('day','거래일','이용일자'),('amount','금액(원)','승인금액'),('approval','승인번호','카드승인번호')] %}
+          <label>{{label}}<input name="{{field}}" maxlength="80" value="{{request.form.get(field,'')}}" placeholder="예) {{hint}}"></label>
+          {% endfor %}
+        </div>
+      </details>
+      <button>대조하기 {{icon('arrow')}}</button>
+    </form>
+  </section>
+  <aside class="panel tinted">
+    <h2>어떤 거래가 연결되나요?</h2>
+    <ol class="steps">
+      <li>확정한 영수증 중 같은 거래일과 가맹점을 찾습니다. 양쪽 승인번호가 모두 있는데 서로 다르면 제외합니다.</li>
+      <li>양쪽에서 하나씩만 남은 승인번호를 먼저 연결합니다. 이후 같은 금액이 각각 한 건인 거래를 연결합니다.</li>
+      <li>금액 차이와 누락을 확인하고, 후보가 여럿이면 사진을 확인해 직접 선택하세요.</li>
+    </ol>
+    <p>UTF-8 또는 CP949 CSV, 한 시트짜리 XLSX를 받습니다. 수식은 값으로 바꾸고, 취소와 외화 거래는 제외하세요.</p>
+  </aside>
+</div>
+<section class="panel">
+<h2>등록한 대장 <span>{{books|length}}개</span></h2>
+{% for b in books %}<div class="line book">
+  <div><a class="merchant" href="{{url_for('ledger.show',book=b.book)}}">{{b.label or b.start+' ~ '+b.end}}</a>
+  <p>{{b.start}} ~ {{b.end}} · {{b.n}}건 · {{b.book[:8]}}</p></div>
+  <b>{{b.total|won}}</b>
+</div>{% else %}<p class="empty">아직 등록한 대장이 없습니다.</p>{% endfor %}
+</section>
 {% endblock %}

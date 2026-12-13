@@ -1,51 +1,82 @@
-# 정산 노트
+# 정산 노트 1.2
 
-영수증을 한 장씩 확인하고 지출대장에서 빠진 증빙을 찾는 개인용 로컬 웹앱입니다. 한글·영문 OCR과 CSV 대조는 PC 안에서 처리합니다.
+한 달 치 영수증을 모아 결제 내역과 대조하고 프로젝트별 지출 보고서를 만드는 개인용 앱입니다. 한글·영문 문자 인식, 사진 처리, 장부 대조와 내보내기를 PC 안에서 수행합니다.
 
-![샘플 영수증과 확정 금액을 보여 주는 내역 화면](docs/workspace.png)
+![확정한 영수증 다섯 건과 분류별 내역](docs/workspace.png)
 
-## 실행
+## 첫 실행
 
-Linux, uv, curl, sha256sum이 필요합니다. 초기 설치 때 Python 패키지와 Tesseract 언어 파일을 받습니다.
+**실행본이 있다면** 압축을 개인 폴더에 모두 풀고 Windows x64에서는 `ReceiptNotes.exe`를, Linux x86-64에서는 `./ReceiptNotes`를 실행하세요. 별도의 Python 설치나 모델 다운로드가 필요 없습니다. 서버 창에 표시된 127.0.0.1 주소를 브라우저에서 열고 사용을 마치면 서버 창에서 Ctrl+C를 누르세요. [실행본 안내](docs/desktop.md)
+
+**소스에서 실행**하려면 Linux에 uv, curl, sha256sum이 필요합니다. 처음 한 번 패키지와 [언어 모델](https://github.com/tesseract-ocr/tessdata_fast/tree/87416418657359cb625c412a48b6e1d6d41c29bd)을 받고 체크섬을 검사합니다.
 
 ```sh
 ./setup_review.sh
-.venv/bin/python review_app.py
+.venv/bin/python desk.py
 ```
 
-[정산 노트 열기](http://127.0.0.1:5087)에서 **가상 영수증으로 체험**을 누릅니다. 샘플문구점 8,000원으로 인식되면 원본을 확인하고 **검토 완료 · 확정**을 누릅니다. 예시 데이터도 현재 장부에 저장됩니다. 실자료와 섞지 않으려면 처음부터 별도 폴더를 지정하세요.
+브라우저가 자동으로 열리지 않는 환경에서는 `.venv/bin/python desk.py --no-browser --port 5087`로 실행하고 [정산 노트](http://127.0.0.1:5087)를 여세요.
+
+### 샘플로 한 번 정산하기
+
+1. **가상 영수증으로 체험**을 누릅니다. 샘플도 장부에 저장됩니다. 연습용으로만 쓰려면 실행할 때 `--data "연습용 장부"`를 붙이세요.
+2. 사진과 대조해 샘플문구점, 2026-11-28, 8,000원을 확인합니다. 사무용품으로 분류하고 프로젝트와 용도를 적은 뒤 **검토 완료 · 확정**을 누르세요.
+3. **지출대장 대조**에 [예시 CSV](static/sample-ledger.csv)를 넣습니다. 같은 날 같은 금액이 두 번 있어 수동 확인이 필요합니다. 첫 행에 영수증을 연결하면 나머지 두 행에는 증빙이 없습니다. **전체 결과 CSV**로 확인하세요.
+4. **지출 보고서**에서 분류·프로젝트·거래 월별 합계를 보고 엑셀을 받습니다. 승인번호와 용도, 사진은 각각 선택한 경우에만 엑셀이나 ZIP에 들어갑니다.
+
+## 실제 자료로 작업하기
+
+- **등록**에서 JPG·PNG·PDF를 최대 25개 선택합니다. 한 파일에 10MiB, 사진 1,600만 화소, 잠기지 않은 PDF 12쪽까지입니다. 쪽마다 한 거래를 담으세요. 한 파일 처리에 2분이 넘으면 나누거나 사진 해상도를 줄여 주세요. 실패·중지한 파일은 다시 시도할 수 있습니다.
+- **검토**에서는 사진을 확대·회전하고 인식 후보와 실제 결제액을 비교합니다. 가맹점, 날짜, 양수 원화 금액은 필수입니다. 환불·부분 취소, 여러 통화, 카드 명세서 한 장에 여러 거래가 섞인 경우 직접 분리하고 확인하세요. OCR은 오독하거나 빈칸을 남길 수 있습니다. QR이나 바코드 해독은 지원하지 않습니다.
+- **중복 확인**에서 동일 파일은 기존 기록을 엽니다. 같은 날 같은 가맹점에서 금액 또는 승인번호가 겹치면 별도 거래인지 확인하세요. 중복 감지에는 한계가 있습니다. 장부에 보관하는 이미지는 최대 1,800×2,400의 JPEG 사본이므로 원본은 따로 보관하세요.
+- **내용 정정**에는 사유와 이전 값, 변경 시각이 남습니다. 다른 창에서 먼저 바꾼 내역은 보호됩니다. 정정이나 보관 후에는 수동 연결을 다시 확인하세요. 보관함의 거래는 합계와 대조에서 빠집니다. 복원하거나 삭제할 수 있으며 이미 만든 백업이나 내보낸 파일에는 삭제 전 기록이 남을 수 있습니다.
+- **확정 내역 CSV**는 현재 검색 조건으로 확정한 전체 거래를 담습니다. 승인번호는 문자열로 불러와야 앞의 0이 보존됩니다. 보고서 조회는 50,000건, 인쇄는 500건, 사진 ZIP은 250장과 사진 합계 256MiB 이내입니다. ZIP의 `SHA256SUMS.txt`로 추출한 파일을 검사할 수 있습니다.
+
+### 카드 내역과 대조
+
+UTF-8 또는 CP949 CSV, 값만 있는 한 시트짜리 XLSX를 준비합니다. 헤더 제외 5,000행, 64열, 파일 10MiB, 엑셀 내부 압축 해제 후 32MiB까지입니다. 매크로, 수식, 오류 셀은 사용할 수 없습니다.
+
+| 열 | 예시 | 메모 |
+| --- | --- | --- |
+| 가맹점 | 샘플문구점 | 첫 행에서 열 이름을 찾지 못하면 직접 지정 |
+| 거래일 | 2026-11-28 | YYYYMMDD, YYYY.MM.DD, YYYY/MM/DD와 엑셀 날짜도 가능 |
+| 금액(원) | 8000 | 0보다 큰 원 단위 정수 |
+| 승인번호 | 000135 | 선택 사항. 원본에서 텍스트로 준비 |
+
+같은 날·같은 가맹점 안에서 양쪽 승인번호가 다르면 후보에서 제외합니다. 양쪽에서 유일한 승인번호를 먼저 연결하고, 이후 금액이 양쪽에서 유일한 거래를 찾습니다. 승인번호가 일치해도 금액이 다르면 차이를 표시합니다. 한 대장 안에서 한 영수증은 한 행에만 연결할 수 있습니다. 연결을 직접 해제하거나 후보 번호로 찾을 수 있습니다.
+
+## 백업과 복구
+
+로그인 기능이 없는 1인용 앱입니다. 개인 PC에서 신뢰할 수 있는 문서만 열고 외부에 포트를 공개하지 마세요. 자동 업로드와 세무 신고는 하지 않습니다. 작업 폴더의 SQLite 장부, 임시 파일과 내보낸 자료는 평문입니다. 기본 폴더는 Windows 실행본에서 `%LOCALAPPDATA%\ReceiptNotes`, Linux 실행본에서 `$XDG_DATA_HOME/ReceiptNotes` 또는 `~/.local/share/ReceiptNotes`, 소스에서 `.local-review`입니다. `--data`나 `REVIEW_DATA`로 지정할 수도 있습니다.
+
+**백업과 복원**에서 12~256자 암호로 `.rsn`을 만드세요. scrypt로 키를 유도하고 AES-256-GCM으로 장부 전체를 암호화합니다. 암호와 백업 파일은 서로 다른 곳에 보관하세요. 잊은 암호는 복구할 수 없습니다. 본인이 만든 백업만 여세요.
+
+Windows에서는 백업 파일을 실행 파일 위에 놓으세요. Linux 실행본에서는 아래 `.venv/bin/python desk.py`를 `./ReceiptNotes`로 바꾸면 됩니다. 암호 입력 후 검사가 끝나면 **새 폴더**에 복원합니다. 기존 폴더를 선택해 덮어쓸 수 없습니다.
 
 ```sh
-REVIEW_DATA="$HOME/receipt-demo" .venv/bin/python review_app.py
+.venv/bin/python desk.py "장부.rsn" --restore-only --data "$HOME/복구한 장부"
+.venv/bin/python desk.py --data "$HOME/복구한 장부"
 ```
 
-- JPG·PNG 한 장을 등록합니다. 전송 전체가 10MiB 이내이고 1,600만 화소 이하인 사진을 사용하세요. 가맹점, 거래일, 원 단위 금액, 선택 항목인 승인번호를 대조합니다. 보관 이미지는 최대 1800×2400의 JPEG 사본입니다. 원본은 별도로 보관하세요.
-- 동일 파일은 기존 기록을 엽니다. 같은 날 같은 가맹점에서 금액이나 승인번호가 겹치면 기존 거래를 열어 별도 결제인지 확인해야 합니다. 이 검사는 모든 중복을 찾을 수 없습니다.
-- 거래 월·가맹점·승인번호·상태로 조회합니다. 합계와 CSV는 검색 결과 전체 중 확정한 건만 포함합니다. 월 필터는 날짜가 없는 건을 제외합니다. CSV는 UTF-8 BOM이며 승인번호 열은 문자열로 가져오면 앞의 0을 보존할 수 있습니다.
-- **내용 정정**으로 사유를 남기면 이전 값과 한국 시각이 이력에 남습니다. 다른 창이 먼저 정정한 내역은 덮어쓰지 않습니다. 정정된 증빙의 수동 연결은 풀리고 대장 조회 시 다시 대조합니다.
+이전 버전에서 업그레이드할 때는 먼저 종료하고 `.venv/bin/python backup.py .local-review/review.sqlite3 backups/before.sqlite3`로 평문 사본을 만드세요. 다음 실행에서 기존 장부에 이력과 분류 정보 등 새 테이블을 추가합니다. 평문 사본 복원에는 `.venv/bin/python backup.py backups/before.sqlite3 recovery/review.sqlite3`과 `.venv/bin/python desk.py --data recovery`를 이용하세요.
 
-## 대장 대조
-
-지출대장 대조에서 [예시 CSV](static/sample-ledger.csv)를 내려받습니다. UTF-8, 최대 5,000행으로 작성합니다. 가맹점·거래일(YYYY-MM-DD)·금액(원)은 필수이고 승인번호는 선택입니다. 예시에는 같은 거래가 두 번 들어 있어 샘플 영수증을 어느 행에 연결할지 고를 수 있습니다.
-
-같은 날·같은 가맹점 안에서 양쪽 승인번호가 다르면 후보에서 제외합니다. 일대일로 일치하는 승인번호를 먼저 연결하고 다음으로 금액이 양쪽에서 유일한 거래를 찾습니다. 금액 차이, 후보가 여러 개인 거래, 증빙 누락을 검토한 뒤 결과 CSV를 받습니다. 한 대장 안에서 한 영수증은 한 행에만 연결됩니다. 수동 연결은 해제할 수 있습니다. 같은 파일을 다시 올리면 기존 대장을 엽니다.
-
-## 보관과 복구
-
-기본 폴더는 `.local-review`입니다. 계정 인증과 파일 암호화가 없는 단일 사용자 도구이므로 개인 PC에서만 실행합니다. DB에는 사진, OCR 텍스트, 대장, 정정 이력이 있습니다. 백업과 CSV 접근 권한을 제한하세요. 이 앱은 증빙 검토용이며 외부 기관에 제출하지 않습니다.
-
-```sh
-.venv/bin/python backup.py .local-review/review.sqlite3 backups/november.sqlite3
-.venv/bin/python backup.py backups/november.sqlite3 recovery/review.sqlite3
-# 기존 앱을 종료한 후 복구본으로 실행
-REVIEW_DATA="$PWD/recovery" .venv/bin/python review_app.py
-```
-
-백업과 복구 모두 SQLite 일관성 검사를 거쳐 새 파일에만 기록합니다. 기존 파일을 교체하지 않습니다. 업그레이드 전에도 백업을 권합니다. 처음 열 때 기존 영수증에 정정 이력 테이블을 추가합니다.
+## 테스트와 데스크톱 빌드
 
 ```sh
 .venv/bin/python -m unittest discover -v
 ```
+
+소스는 tesserocr를 사용합니다. 실행본은 별도 프로세스에서 회색조 픽셀만 받는 [Tesseract 5.5.4](https://github.com/tesseract-ocr/tesseract/releases/tag/5.5.4)와 [Leptonica 1.87.0](https://github.com/DanBloomberg/leptonica/releases/tag/1.87.0) 조합을 사용합니다. 아래 Linux 명령은 새 빌드 폴더와 CPython 3.12, CMake, Ninja, GCC 및 G++를 전제로 합니다. 먼저 `./setup_review.sh`를 실행하세요.
+
+```sh
+work="$(mktemp -d)"
+bash scripts/build_ocr.sh linux "$work"
+uv pip install --python .venv/bin/python PyInstaller==6.22.3
+.venv/bin/python scripts/desktop.py "$work" "$work/out"
+(cd "$work/out/ReceiptNotes" && sha256sum -c SHA256SUMS.txt)
+```
+
+Windows용 OCR 도우미는 Linux에서 MinGW-w64 POSIX를 설치해 `bash scripts/build_ocr.sh windows "$work"`로 만듭니다. 소스와 `.local-review/tessdata`, 빌드 폴더의 `sources`와 `windows`를 Windows 환경으로 옮기고 그곳의 x64 Python 3.12 가상 환경에 `requirements-review.lock`과 같은 런타임 버전 및 PyInstaller 6.22.3을 설치해 `python scripts/desktop.py 빌드폴더 새출력폴더`를 실행합니다. 실행본 빌드 환경에서는 tesserocr가 없어도 됩니다. 빌드 폴더의 `windows/notices` 또는 `linux/notices`에 인터프리터 및 컴파일러별 추가 고지문을 `.txt`로 넣을 수 있습니다. 출력 폴더에서 `ReceiptNotes`만 포장하고 배포 대상 OS에서 OCR과 복구를 다시 확인하세요. 라이브러리와 런타임, 글꼴별 재배포 조건 및 코드 서명은 출시 전에 별도로 점검하세요.
 
 ## 선택 기능 · Azure + Streamlit
 

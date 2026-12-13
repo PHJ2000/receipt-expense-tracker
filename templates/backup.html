@@ -1,0 +1,29 @@
+{% extends 'base.html' %}
+{% block title %}백업과 복원{% endblock %}
+{% block body %}
+<div class="intro line"><h1>백업과 복원</h1></div>
+<div class="split">
+  <section class="panel">
+    <h2>장부 전체 백업</h2>
+    <p>영수증 {{info.receipts}}건 · 대장 {{info.books}}개 · 변경 이력 {{info.revisions}}건</p>
+    <form class="entry" id="backup-form" method="post">
+      <label>새 백업 암호<input type="password" name="password" required minlength="12" maxlength="256" autocomplete="new-password" placeholder="12자 이상"></label>
+      <label>암호 확인<input type="password" name="again" required minlength="12" maxlength="256" autocomplete="new-password"></label>
+      <p>암호를 잃어버리면 복구할 수 없습니다. 암호와 .rsn 파일을 서로 다른 안전한 위치에 보관하세요.</p>
+      <button>{{icon('lock')}}암호화 백업 내려받기</button>
+    </form>
+  </section>
+  <section class="panel tinted"><h2>새 폴더에서 복원</h2>
+    <ol class="steps">
+      <li>직접 만든 .rsn 백업을 준비합니다. Windows에서는 파일을 ReceiptNotes.exe 아이콘 위에 끌어 놓습니다.</li>
+      <li>Linux 실행 파일은 <code>./ReceiptNotes "백업파일.rsn"</code>, 소스에서는 <code>python desk.py "백업파일.rsn"</code>을 실행하세요.</li>
+      <li>백업 암호를 입력하면 검사를 거친 장부가 새 폴더에서 열립니다. 창에 표시된 복원 폴더와 건수를 확인하세요.</li>
+    </ol>
+    <p>원본은 유지됩니다. 다음에도 복원본을 사용하려면 실행할 때 <code>--data "복원 폴더"</code>를 붙이세요.</p>
+  </section>
+</div>
+<section class="panel">
+  <h2>내 컴퓨터에 남는 자료</h2>
+  <p>장부에는 사진 사본, 인식 원문, 보관한 내역, 대조 정보와 변경 이력이 있습니다. 백업 파일만 암호화됩니다. 작업 중인 장부, 임시 파일, CSV, 엑셀과 사진 ZIP은 평문입니다. 개인 계정에서만 사용하고 PC의 디스크 보호 설정을 확인하세요.</p>
+</section>
+{% endblock %}

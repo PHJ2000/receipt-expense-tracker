@@ -1,0 +1,34 @@
+{% macro icon(key) -%}
+<svg width="19" height="19" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="/static/icons.svg#{{key}}"></use></svg>
+{%- endmacro %}
+
+{% macro filterbar(filters,projects,report=False) %}
+<form class="filters {{'for-report' if report}}" method="get" role="search">
+  <label>거래 월<input type="month" name="month" value="{{filters.month}}" pattern="[0-9]{4}-(0[1-9]|1[0-2])" placeholder="YYYY-MM"></label>
+  <label>검색어<input name="q" type="search" maxlength="100" placeholder="가맹점·승인번호·용도" value="{{filters.q}}"></label>
+  <label>분류<select name="category"><option value="">전체</option>
+    {% for c in categories %}<option {% if c==filters.category %}selected{% endif %}>{{c}}</option>{% endfor %}
+  </select></label>
+  <label>프로젝트<select name="project"><option value="">전체</option>
+    {% for p in projects %}<option {% if p==filters.project %}selected{% endif %}>{{p}}</option>{% endfor %}
+  </select></label>
+  {% if not report %}
+    <label>상태<select name="state">
+      {% for k,v in [('', '전체'),('open','검토 대기'),('done','확정'),('archive','보관함')] %}
+      <option value="{{k}}" {% if filters.state==k %}selected{% endif %}>{{v}}</option>
+      {% endfor %}
+    </select></label>
+  {% endif %}
+  <div class="actions"><button>{{icon('search')}}조회</button><a class="btn ghost" href="{{'/report' if report else '/'}}">초기화</a></div>
+</form>
+{% endmacro %}
+
+{% macro pages_nav(target,page,pages,filters) %}
+{% if pages>1 %}
+<nav class="pager" aria-label="목록 페이지">
+  {% if page>1 %}<a class="btn border" href="{{url_for(target,page=page-1,**filters)}}">이전</a>{% endif %}
+  <span>{{page}} / {{pages}}</span>
+  {% if page<pages %}<a class="btn border" href="{{url_for(target,page=page+1,**filters)}}">다음</a>{% endif %}
+</nav>
+{% endif %}
+{% endmacro %}

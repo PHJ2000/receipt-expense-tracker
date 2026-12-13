@@ -1,0 +1,10 @@
+<table class="{{'stack' if not printing}} report">
+  <thead><tr><th>번호</th><th>거래일</th><th>가맹점</th><th>분류</th><th>프로젝트</th><th class="num">결제 금액</th></tr></thead>
+  <tbody>{% for r in rows %}
+  <tr>
+    <td data-label="번호">{% if printing %}{{r.id}}{% else %}<a href="/receipt/{{r.id}}">#{{r.id}}</a>{% endif %}</td>
+    <td data-label="거래일">{{r.day}}</td><td data-label="가맹점">{{r.merchant}}</td>
+    <td data-label="분류">{{r.category}}</td><td data-label="프로젝트">{{r.project or '—'}}</td><td class="num" data-label="결제 금액">{{r.amount|won}}</td>
+  </tr>
+  {% endfor %}</tbody>
+</table>
