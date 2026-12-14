@@ -1,0 +1,51 @@
+{% extends 'base.html' %}
+{% from 'parts.html' import pages_nav %}
+{% block title %}저장한 대조 결과{% endblock %}
+{% macro result(item) %}
+  <b>{{item.status}}</b>
+  {% if item.receipt %}<span class="block">#{{item.receipt}} · {{item.amount|won}}</span>
+  <small>{{item.method}}</small>
+  {% elif item.available %}<small class="block">후보 {{item.available}}건{{' · 승인번호 중복' if item.conflict}}</small>{% endif %}
+{% endmacro %}
+{% block body %}
+<div class="line intro">
+  <div><small>대장 {{book[:8]}} · {{saved.stamp}}</small><h1>저장한 결과 #{{saved.id}}</h1></div>
+  <div class="actions">
+    <a class="btn border" href="{{url_for('ledger.show',book=book)}}">현재 대조로 돌아가기</a>
+    <a class="btn" href="{{url_for('ledger.download',book=book,saved_id=saved.id)}}">저장본 CSV</a>
+  </div>
+</div>
+<section class="panel">
+  <div class="line">
+    <h2>저장 당시 금액 일치 {{matched|won}}</h2>
+    <div class="actions">
+      <a class="btn {{'border' if diff}}" href="{{url_for('ledger.history',book=book,saved_id=saved.id)}}">전체 {{total}}건</a>
+      <a class="btn {{'border' if not diff}}" href="{{url_for('ledger.history',book=book,saved_id=saved.id,changed=1)}}">달라진 행 {{changed}}건</a>
+    </div>
+  </div>
+  <p>저장한 시점의 연결과 현재 상태를 비교합니다. 이 화면에서 영수증이나 연결을 변경하지 않습니다.</p>
+  {% if pairs %}
+  <table class="stack ledger">
+    <thead><tr><th>행</th><th>거래 내역</th><th>대장 금액</th><th>저장 당시</th><th>현재</th></tr></thead>
+    <tbody>{% for row,old,now in pairs %}
+      <tr>
+        <td data-label="행">{{row.seq}}</td>
+        <td data-label="거래 내역"><b>{{row.merchant}}</b><small class="block">{{row.day}} · {{row.approval or '승인번호 없음'}}</small></td>
+        <td data-label="대장 금액">{{row.amount|won}}</td>
+        <td data-label="저장 당시">{{result(old)}}</td>
+        <td data-label="현재">{% if old!=now %}<span class="tag">변경</span> {{result(now)}}{% else %}동일{% endif %}</td>
+      </tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}<p class="empty">저장한 뒤 달라진 행이 없습니다.</p>{% endif %}
+  {{pages_nav("ledger.history",page,pages,dict(book=book,saved_id=saved.id,changed=1 if diff else 0))}}
+</section>
+<section class="panel">
+  <details><summary>저장본 삭제</summary>
+    <form method="post" action="{{url_for('ledger.remove_result',book=book,saved_id=saved.id)}}">
+      <p>이 저장본만 삭제하면 되돌릴 수 없습니다. 영수증과 현재 대조에는 영향이 없습니다.</p>
+      <button class="border" name="confirm" value="{{saved.fingerprint}}">저장본 #{{saved.id}} 삭제 확인</button>
+    </form>
+  </details>
+</section>
+{% endblock %}

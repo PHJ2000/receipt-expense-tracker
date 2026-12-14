@@ -70,6 +70,10 @@ def compatible(a, b):
     )
 
 
+def approval_key(row):
+    return row["day"], key(row["merchant"]), row["approval"].upper()
+
+
 def reconcile(con, book, focus=None):
     rows = [
         dict(r)
@@ -97,12 +101,24 @@ def reconcile(con, book, focus=None):
         if valid:
             used.add(candidate["id"])
     # A candidate must be unique on both sides within the same pass.
+    conflicts = set()
     for method in ("승인번호", "금액"):
         free = [r for r in rows if not r["match"]]
         left = Buckets(free)
         right = Buckets(x for i, x in items.items() if i not in used)
         for row in free:
             item = right.unique(row, method)
+            if method == "승인번호" and row["approval"]:
+                matches = right.find(row, method)[0]
+                if matches and (not item or left.unique(item, method) is not row):
+                    # A repeated approval may refer to a correction. Never break
+                    # the tie by amount or lend its receipt to an uncoded row.
+                    conflicts.add(approval_key(row))
+            if method == "금액" and (
+                approval_key(row) in conflicts
+                or (item and approval_key(item) in conflicts)
+            ):
+                continue
             if item and left.unique(item, method) is row:
                 row["match"] = item
                 row["method"] = method
@@ -116,10 +132,13 @@ def reconcile(con, book, focus=None):
                 "일치" if row["amount"] == row["match"]["amount"] else "금액 불일치"
             )
             continue
+        row["conflict"] = approval_key(row) in conflicts
         candidates = open_items.find(row, "후보")
         count = sum(map(len, candidates))
         row["available"] = count
-        if not count:
+        if row["conflict"]:
+            row["status"] = "수동 확인"
+        elif not count:
             row["status"] = "증빙 누락"
         elif count == 1 and open_items.unique(row, "후보")["amount"] != row["amount"]:
             row["status"] = "금액 차이 후보"
@@ -153,6 +172,46 @@ def choose_filters():
     ):
         abort(400)
     return {"result": status, "q": q, "page": page, "evidence": evidence}
+
+
+def result_state(rows):
+    """Only immutable ledger row numbers and the displayed result, never images."""
+    return [
+        {
+            "seq": r["seq"],
+            "status": r["status"],
+            "method": r["method"],
+            "receipt": r["match"]["id"] if r["match"] else None,
+            "amount": r["match"]["amount"] if r["match"] else None,
+            "available": r["available"],
+            "conflict": bool(r.get("conflict")),
+        }
+        for r in rows
+    ]
+
+
+def result_digest(book, state):
+    return hashlib.sha256(
+        json.dumps([book, state], sort_keys=True).encode()
+    ).hexdigest()
+
+
+def saved_result(con, book, saved_id):
+    if saved_id > 2**63 - 1:
+        abort(404)
+    saved = con.execute(
+        "SELECT *, datetime(saved_at,'localtime') stamp FROM ledger_results WHERE book=? AND id=?",
+        (book, saved_id),
+    ).fetchone()
+    if saved is None:
+        abort(404)
+    try:
+        state = json.loads(saved["payload"])
+    except (ValueError, TypeError):
+        abort(409, "저장한 대조 결과를 읽을 수 없습니다. 백업을 확인하세요.")
+    if result_digest(book, state) != saved["fingerprint"]:
+        abort(409, "저장한 대조 결과가 손상되었습니다. 백업을 확인하세요.")
+    return saved, state
 
 
 def ledger_routes(db):
@@ -207,7 +266,8 @@ def ledger_routes(db):
                 else:
                     flash("대장 파일을 선택하세요.")
             books = con.execute("""SELECT l.book,count(*) n,min(day) start,max(day) end,
-               sum(amount) total, count(chosen) linked,coalesce(i.label,'') label FROM ledger_rows l LEFT JOIN ledger_info i ON l.book=i.book
+               sum(amount) total, (SELECT count(*) FROM ledger_results s WHERE s.book=l.book) saved,
+               coalesce(i.label,'') label FROM ledger_rows l LEFT JOIN ledger_info i ON l.book=i.book
                 GROUP BY l.book ORDER BY max(l.rowid) DESC""").fetchall()
         return render_template("ledger.html", books=books)
 
@@ -221,6 +281,11 @@ def ledger_routes(db):
             meta = con.execute(
                 "select label from ledger_info where book=?", (book,)
             ).fetchone()
+            history = con.execute(
+                "SELECT id, datetime(saved_at,'localtime') stamp FROM ledger_results "
+                "WHERE book=? ORDER BY id DESC",
+                (book,),
+            ).fetchall()
         counts = Counter(r["status"] for r in rows)
         q = key(filters["q"])
         found = [
@@ -241,6 +306,8 @@ def ledger_routes(db):
             "reconciliation.html",
             book=book,
             label=meta[0] if meta else "",
+            history=history,
+            fingerprint=result_digest(book, result_state(rows)),
             counts=counts,
             rows=found[(page - 1) * PER_PAGE : page * PER_PAGE],
             page=page,
@@ -252,6 +319,71 @@ def ledger_routes(db):
             matched=sum(r["amount"] for r in rows if r["status"] == "일치"),
             filters=filters,
         )
+
+    @bp.post("/ledger/<book>/results")
+    def save(book):
+        with db() as con:
+            con.execute("BEGIN IMMEDIATE")
+            state = result_state(reconcile(con, book))
+            digest = result_digest(book, state)
+            if request.form.get("fingerprint") != digest:
+                abort(409, "대조 결과가 바뀌었습니다. 다시 조회하고 저장하세요.")
+            cur = con.execute(
+                "INSERT INTO ledger_results(book, fingerprint, payload) VALUES(?,?,?) "
+                "ON CONFLICT(book, fingerprint) DO NOTHING",
+                (book, digest, json.dumps(state, ensure_ascii=False)),
+            )
+            saved_id = con.execute(
+                "SELECT id FROM ledger_results WHERE book=? AND fingerprint=?",
+                (book, digest),
+            ).fetchone()[0]
+            flash(
+                "전체 대조 결과를 저장했습니다."
+                if cur.rowcount
+                else "동일한 저장 결과를 열었습니다."
+            )
+        return redirect(url_for(".history", book=book, saved_id=saved_id))
+
+    @bp.get("/ledger/<book>/results/<int:saved_id>")
+    def history(book, saved_id):
+        with db() as con:
+            con.execute("BEGIN")
+            saved, state = saved_result(con, book, saved_id)
+            rows = reconcile(con, book)
+        current = result_state(rows)
+        if [r["seq"] for r in current] != [r["seq"] for r in state]:
+            abort(409)
+        diff = request.args.get("changed") == "1"
+        pairs = list(zip(rows, state, current, strict=True))
+        changes = [entry for entry in pairs if entry[1] != entry[2]]
+        selected = changes if diff else pairs
+        pages = max(1, (len(selected) + PER_PAGE - 1) // PER_PAGE)
+        page = min(pages, max(1, request.args.get("page", 1, type=int)))
+        return render_template(
+            "ledger_history.html",
+            book=book,
+            saved=saved,
+            page=page,
+            pages=pages,
+            changed=len(changes),
+            diff=diff,
+            total=len(rows),
+            matched=sum(r["amount"] for r, old, _ in pairs if old["status"] == "일치"),
+            pairs=selected[(page - 1) * PER_PAGE : page * PER_PAGE],
+        )
+
+    @bp.post("/ledger/<book>/results/<int:saved_id>/delete")
+    def remove_result(book, saved_id):
+        with db() as con:
+            con.execute("BEGIN IMMEDIATE")
+            saved, _ = saved_result(con, book, saved_id)
+            if request.form.get("confirm") != saved["fingerprint"]:
+                abort(400)
+            con.execute(
+                "DELETE FROM ledger_results WHERE id=? AND book=?", (saved_id, book)
+            )
+            flash("선택한 저장본을 삭제했습니다. 현재 연결은 유지됩니다.")
+        return redirect(url_for(".show", book=book))
 
     @bp.post("/ledger/<book>/<int:seq>")
     def choose(book, seq):
@@ -265,7 +397,7 @@ def ledger_routes(db):
             if (
                 rid == 0
                 and row["chosen"]
-                and request.form.get("old", row["chosen"], type=int) == row["chosen"]
+                and request.form.get("old", type=int) == row["chosen"]
             ):
                 con.execute(
                     "UPDATE ledger_rows SET chosen=NULL WHERE book=? AND seq=?",
@@ -274,7 +406,7 @@ def ledger_routes(db):
                 flash("수동 연결을 해제하고 다시 대조했습니다.")
             elif rid in {x["id"] for x in row["options"]} and not row["match"]:
                 current = row["options"][0]
-                if request.form.get("snapshot", proof(current)) != proof(current):
+                if request.form.get("snapshot") != proof(current):
                     flash("영수증이 변경됐습니다. 원본과 금액을 다시 확인하세요.")
                 else:
                     con.execute(
@@ -287,7 +419,8 @@ def ledger_routes(db):
         return redirect(url_for(".show", book=book, **filters))
 
     @bp.get("/ledger/<book>/result.csv")
-    def download(book):
+    @bp.get("/ledger/<book>/results/<int:saved_id>/result.csv")
+    def download(book, saved_id=None):
         out = io.StringIO()
         writer = csv.writer(out)
         writer.writerow(
@@ -302,24 +435,37 @@ def ledger_routes(db):
         )
         with db() as con:
             con.execute("BEGIN")
-            for row in reconcile(con, book):
-                match = row["match"]
+            if saved_id is None:
+                rows = reconcile(con, book)
+                state = result_state(rows)
+            else:
+                _, state = saved_result(con, book, saved_id)
+                rows = con.execute(
+                    "SELECT * FROM ledger_rows WHERE book=? ORDER BY seq", (book,)
+                ).fetchall()
+                if [r["seq"] for r in rows] != [r["seq"] for r in state]:
+                    abort(409)
+            for row, result in zip(rows, state, strict=True):
+                amount = result["amount"]
                 fields = [
                     row["merchant"],
                     row["day"],
                     row["amount"],
                     row["approval"],
-                    row["status"],
-                    match["id"] if match else "",
-                    match["amount"] if match else "",
-                    match["amount"] - row["amount"] if match else "",
-                    row["method"],
+                    result["status"],
+                    result["receipt"] or "",
+                    amount if amount is not None else "",
+                    amount - row["amount"] if amount is not None else "",
+                    result["method"],
                 ]
                 writer.writerow(list(map(quote_cell, fields)))
+        suffix = f"-saved-{saved_id}" if saved_id is not None else ""
         return Response(
             out.getvalue().encode("utf-8-sig"),
             mimetype="text/csv",
-            headers={"Content-Disposition": "attachment; filename=reconciliation.csv"},
+            headers={
+                "Content-Disposition": f"attachment; filename=reconciliation{suffix}.csv"
+            },
         )
 
     @bp.app_template_global()

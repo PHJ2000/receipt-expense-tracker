@@ -89,6 +89,13 @@ def database(path):
             con.execute(
                 "CREATE INDEX IF NOT EXISTS manual_links ON ledger_rows(chosen) WHERE chosen IS NOT NULL"
             )
+            con.execute("""CREATE TABLE IF NOT EXISTS ledger_results (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, book TEXT NOT NULL,
+                saved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                fingerprint TEXT NOT NULL, payload TEXT NOT NULL,
+                UNIQUE(book,fingerprint))""")
+            con.execute("""CREATE INDEX IF NOT EXISTS results_by_book
+                        ON ledger_results(book,id DESC)""")
             yield con
     finally:
         con.close()

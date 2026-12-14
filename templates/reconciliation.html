@@ -11,6 +11,16 @@
   <div class="stats">
     {% for k in states %}<a href="{{url_for('ledger.show',book=book,result=k)}}" {% if filters.result==k %}aria-current="true"{% endif %}>{{k}}<b>{{counts[k]}}건</b></a>{% endfor %}
   </div>
+  <div class="line">
+    <form method="post" action="{{url_for('ledger.save',book=book)}}">
+      <input type="hidden" name="fingerprint" value="{{fingerprint}}">
+      <button class="border">전체 {{n}}건 결과 저장</button>
+    </form>
+    {% if history %}<details><summary>저장한 결과 {{history|length}}개</summary>
+      {% for item in history %}<a class="block" href="{{url_for('ledger.history',book=book,saved_id=item.id)}}">{{item.stamp}} · #{{item.id}} 비교</a>{% endfor %}
+    </details>{% endif %}
+  </div>
+  <p>이 화면은 영수증을 고치면 달라집니다. 현재 결과를 저장해 두면 나중에 변경된 행을 비교할 수 있습니다.</p>
   <p>이 대장에서 같은 영수증은 한 번만 사용합니다. 대장 행 번호는 첫 거래부터 1번입니다. 승인번호가 맞아도 금액이 다르면 차이가 표시됩니다.</p>
 </section>
 <section class="panel">
@@ -32,7 +42,7 @@
       <td data-label="행">{{r.seq}}</td>
       <td data-label="거래 내역"><b>{{r.merchant}}</b><small class="block">{{r.day}}{% if r.approval %} · 승인 {{r.approval}}{% endif %}</small></td>
       <td data-label="대장 금액">{{r.amount|won}}</td>
-      <td data-label="대조 상태"><span class="tag {{'done' if r.status=='일치'}}">{{r.status}}</span><small class="block">{{r.method}}</small></td>
+      <td data-label="대조 상태"><span class="tag {{'done' if r.status=='일치'}}">{{r.status}}</span><small class="block">{{'승인번호 중복' if r.conflict else r.method}}</small></td>
       <td data-label="영수증">
       {% if r.match %}
         <div><a target="_blank" rel="noopener" href="/receipt/{{r.match.id}}">#{{r.match.id}} · {{r.match.amount|won}} ↗</a>

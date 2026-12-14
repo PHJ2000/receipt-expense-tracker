@@ -403,6 +403,7 @@ class CrossCheck(unittest.TestCase):
                         con.execute(
                             "UPDATE ledger_rows SET chosen=? WHERE seq=1", (paired[1],)
                         )
+                disputed_rows, disputed_receipts = set(), set()
                 for mode in [2, 1]:
                     links = {
                         seq: [
@@ -415,7 +416,11 @@ class CrossCheck(unittest.TestCase):
                     }
                     counts = Counter(i for ids in links.values() for i in ids)
                     for seq, ids in links.items():
-                        if len(ids) == 1 and counts[ids[0]] == 1:
+                        unique = len(ids) == 1 and counts[ids[0]] == 1
+                        if mode == 2 and ids and not unique:
+                            disputed_rows.add(seq)
+                            disputed_receipts.update(ids)
+                        if unique and seq not in disputed_rows and ids[0] not in disputed_receipts:
                             paired[seq] = ids[0]
                             used.add(ids[0])
                 actual = reconcile(con, "b")
