@@ -1,48 +1,14 @@
 """Queries for the personal receipt workspace. Keep the original receipts table intact."""
 
-import re
 import sqlite3
 from contextlib import contextmanager
-from datetime import date
-from unicodedata import normalize
 
-from flask import abort, request
-
-from recognition import FIELDS, money_text
+from receipt_fields import DETAILS, FIELDS, key
 
 PER_PAGE = 25
-CATEGORIES = (
-    "미분류",
-    "식비",
-    "교통",
-    "숙박",
-    "사무용품",
-    "통신",
-    "도서·교육",
-    "회의·행사",
-    "온라인 서비스",
-    "기타",
-)
-DETAILS = ("category", "project", "purpose")
-LABELS = (*FIELDS, *DETAILS)
 JOINED = "receipts left join receipt_notes n on n.receipt_id=receipts.id"
 NOTES = "coalesce(n.category,'미분류') as category, coalesce(n.project,'') as project, coalesce(n.purpose,'') as purpose,coalesce(n.archived,0) as archived, n.page, n.pages"
 ACTIVE = "coalesce(n.archived,0)=0"
-
-
-def key(text):
-    return " ".join(normalize("NFKC", text).casefold().split())
-
-
-def quote_cell(value):
-    if isinstance(value, str) and (
-        value[:1] in ("\t", "\n", "\r")
-        or normalize("NFKC", value)
-        .lstrip(" \r\t\n\ufeff\u200b")
-        .startswith(("=", "+", "-", "@"))
-    ):
-        return "'" + value
-    return value
 
 
 @contextmanager
@@ -101,13 +67,10 @@ def database(path):
         con.close()
 
 
-def by_id(con, rid):
-    row = con.execute(
+def find_receipt(con, rid):
+    return con.execute(
         f"SELECT receipts.*, {NOTES} FROM {JOINED} WHERE id=?", (rid,)
     ).fetchone()
-    if row is None:
-        abort(404)
-    return row
 
 
 def allocate_id(con):
@@ -119,21 +82,12 @@ def allocate_id(con):
     ).fetchone()[0]
 
 
-def search():
-    month = request.args.get("month", "").strip()
-    q = request.args.get("q", "").strip()
-    state = request.args.get("state", "")
-    category = request.args.get("category", "")
-    project = request.args.get("project", "")
-    if (
-        state not in ("", "open", "done", "archive")
-        or len(q) > 100
-        or len(project) > 60
-        or (category and category not in CATEGORIES)
-    ):
-        abort(400)
-    if month and not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", month):
-        abort(400)
+def search(filters):
+    state = filters["state"]
+    month = filters["month"]
+    q = filters["q"]
+    project = filters["project"]
+    category = filters["category"]
     clauses, args = ["n.archived=1" if state == "archive" else ACTIVE], []
     if month:
         clauses.append("day BETWEEN ? AND ?")
@@ -152,17 +106,7 @@ def search():
     if category:
         clauses.append("coalesce(n.category,'미분류')=?")
         args.append(category)
-    return (
-        " AND ".join(clauses),
-        args,
-        {
-            "month": month,
-            "q": q,
-            "state": state,
-            "category": category,
-            "project": project,
-        },
-    )
+    return " AND ".join(clauses), args
 
 
 def projects(con):
@@ -174,8 +118,8 @@ def projects(con):
     ]
 
 
-def dashboard(con):
-    condition, args, filters = search()
+def dashboard(con, filters, page):
+    condition, args = search(filters)
     con.execute("BEGIN")
     totals = con.execute(
         f"""
@@ -186,7 +130,7 @@ def dashboard(con):
         args,
     ).fetchone()
     pages = max(1, (totals["total"] + PER_PAGE - 1) // PER_PAGE)
-    page = min(pages, max(1, request.args.get("page", 1, type=int)))
+    page = min(pages, max(1, page))
     rows = con.execute(
         f"""SELECT id,merchant,day,amount,approval,confirmed,{NOTES}
                 FROM {JOINED} WHERE {condition}
@@ -206,43 +150,13 @@ def dashboard(con):
     }
 
 
-def confirmed(con):
-    where, args, _ = search()
+def confirmed(con, filters):
+    where, args = search(filters)
     return con.execute(
         f"""SELECT id,merchant,day,cast(amount AS INTEGER) AS amount,approval,{NOTES}
                          FROM {JOINED} WHERE {ACTIVE} AND confirmed=1 AND {where} ORDER BY day,id""",
         args,
     )
-
-
-def validated_form(row=None):
-    values = {k: normalize("NFC", request.form.get(k, "").strip()) for k in FIELDS}
-    if values["approval"] and not re.fullmatch(
-        r"[0-9A-Za-z-]{1,30}", values["approval"]
-    ):
-        raise ValueError("승인번호에는 영문, 숫자, 하이픈만 사용할 수 있습니다.")
-    if not 1 <= len(values["merchant"]) <= 120 or any(
-        ord(c) < 32 for c in values["merchant"]
-    ):
-        raise ValueError("가맹점명은 1~120자로 입력해 주세요.")
-    values["amount"] = money_text(values["amount"])
-    try:
-        if date.fromisoformat(values["day"]).isoformat() != values["day"]:
-            raise ValueError
-    except ValueError:
-        raise ValueError("거래일을 연도, 월, 일 순서로 확인해 주세요.") from None
-    for k, length, label in (
-        ("category", 30, "분류"),
-        ("project", 60, "프로젝트"),
-        ("purpose", 250, "용도"),
-    ):
-        v = normalize("NFC", request.form.get(k, row[k] if row else "").strip())
-        if len(v) > length or any(ord(c) < 32 for c in v):
-            raise ValueError(f"{label} 항목을 한 줄로 {length}자 이내로 작성해 주세요.")
-        values[k] = v
-    if values["category"] not in CATEGORIES:
-        raise ValueError("분류를 목록에서 선택해 주세요.")
-    return values
 
 
 def duplicates(con, rid, values):
@@ -308,3 +222,36 @@ def correct(con, row, values, revision, reason):
         (*(values[k] for k in FIELDS), row["id"]),
     )
     return release(con, row["id"])
+
+
+def confirm_receipt(con, rid, values):
+    con.execute(
+        """UPDATE receipts SET merchant=?,day=?,amount=?,approval=?,confirmed=1
+                   WHERE id=? AND confirmed=0""",
+        (*(values[k] for k in FIELDS), rid),
+    )
+    detail(con, rid, values)
+
+
+def purge_receipt(con, rid):
+    allocate_id(con)
+    release(con, rid)
+    con.execute("DELETE FROM revisions WHERE receipt_id=?", (rid,))
+    con.execute("DELETE FROM receipts WHERE id=?", (rid,))
+
+
+def set_archived(con, row, revision, reason, archived):
+    rid = row["id"]
+    remember(
+        con,
+        row,
+        revision,
+        reason if archived else "보관함에서 되돌림",
+        "보관" if archived else "복원",
+    )
+    con.execute(
+        """INSERT INTO receipt_notes(receipt_id,archived) VALUES(?,?)
+     ON CONFLICT(receipt_id) DO UPDATE SET archived=excluded.archived""",
+        (rid, int(archived)),
+    )
+    return release(con, rid) if archived else 0

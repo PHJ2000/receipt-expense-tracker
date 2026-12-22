@@ -12,7 +12,8 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 import xlsxwriter
 from flask import Blueprint, abort, render_template, request, send_file
 
-from workspace import confirmed, projects, search
+from receipt_fields import read_filters
+from workspace import confirmed, projects
 
 LIMIT = 50000
 MAX_IMAGES = 250
@@ -44,10 +45,10 @@ def group(rows, field):
 
 
 def statement(con):
-    _, _, filters = search()
+    filters = read_filters(request.args)
     if filters["state"] not in ("", "done"):
         abort(400)
-    rows = confirmed(con).fetchmany(LIMIT + 1)
+    rows = confirmed(con, filters).fetchmany(LIMIT + 1)
     if len(rows) > LIMIT:
         abort(
             422, "보고서는 확정 50,000건까지 만듭니다. 기간이나 프로젝트를 좁혀 주세요."

@@ -19,31 +19,35 @@ from flask import (
     request,
     url_for,
 )
-from werkzeug.exceptions import SecurityError
+from werkzeug.exceptions import BadRequest, SecurityError
 
 from ledger import ledger_routes
+from receipt_fields import (
+    CATEGORIES,
+    FIELDS,
+    LABELS,
+    InvalidFilters,
+    quote_cell,
+    read_filters,
+    validated_form,
+)
 from recognition import NAMES, extract, suggestions
 from scanner import ScanError, scan
 from statements import report_routes
 from vault import vault_routes
 from workspace import (
-    CATEGORIES,
-    FIELDS,
-    LABELS,
     allocate_id,
-    by_id,
+    confirm_receipt,
     confirmed,
     correct,
     dashboard,
     database,
-    detail,
+    find_receipt,
     duplicates,
     history,
     projects,
-    quote_cell,
-    release,
-    remember,
-    validated_form,
+    purge_receipt,
+    set_archived,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -139,10 +143,24 @@ def problem(error):
     return render_template("problem.html", message=messages[error.code]), error.code
 
 
+@app.errorhandler(InvalidFilters)
+def invalid_filters(error):
+    return problem(BadRequest())
+
+
+def by_id(con, rid):
+    row = find_receipt(con, rid)
+    if row is None:
+        abort(404)
+    return row
+
+
 @app.get("/")
 def index():
     with db() as con:
-        return render_template("receipts.html", **dashboard(con))
+        filters = read_filters(request.args)
+        page = request.args.get("page", 1, type=int)
+        return render_template("receipts.html", **dashboard(con, filters, page))
 
 
 def existing(con, digest):
@@ -325,7 +343,7 @@ def confirm(rid):
             return review_page(con, row), 409
         reason = request.form.get("reason", "").strip()
         try:
-            values = validated_form(row)
+            values = validated_form(request.form, row)
             if editing and not 1 <= len(reason) <= 250:
                 raise ValueError("정정 사유를 1~250자로 입력해 주세요.")
             if editing and all(values[k] == row[k] for k in LABELS):
@@ -354,12 +372,7 @@ def confirm(rid):
                 )
             )
             return redirect(url_for("review", rid=rid))
-        con.execute(
-            """UPDATE receipts SET merchant=?,day=?,amount=?,approval=?,confirmed=1
-                       WHERE id=? AND confirmed=0""",
-            (*(values[k] for k in FIELDS), rid),
-        )
-        detail(con, rid, values)
+        confirm_receipt(con, rid, values)
         flash("확정 내역에 저장했습니다.")
         return next_page(con, rid)
 
@@ -383,10 +396,7 @@ def archive(rid):
             if request.form.get("confirm") != f"삭제 {rid}":
                 flash(f"영구 삭제하려면 삭제 {rid} 문구를 정확히 입력하세요.")
                 return review_page(con, row), 422
-            allocate_id(con)
-            release(con, rid)
-            con.execute("DELETE FROM revisions WHERE receipt_id=?", (rid,))
-            con.execute("DELETE FROM receipts WHERE id=?", (rid,))
+            purge_receipt(con, rid)
             flash(
                 f"영수증 #{rid}과 이력을 장부에서 삭제했습니다. 다운로드 파일과 별도 백업은 유지됩니다."
             )
@@ -399,20 +409,8 @@ def archive(rid):
         if mode == "remove" and not 1 <= len(reason) <= 250:
             flash("보관 사유를 1~250자로 입력해 주세요.")
             return review_page(con, row), 422
-        remember(
-            con,
-            row,
-            len(changes),
-            reason if mode == "remove" else "보관함에서 되돌림",
-            "보관" if mode == "remove" else "복원",
-        )
-        con.execute(
-            """INSERT INTO receipt_notes(receipt_id,archived) VALUES(?,?)
-         ON CONFLICT(receipt_id) DO UPDATE SET archived=excluded.archived""",
-            (rid, int(mode == "remove")),
-        )
+        released = set_archived(con, row, len(changes), reason, mode == "remove")
         if mode == "remove":
-            released = release(con, rid)
             flash(f"보관함으로 이동했습니다. 수동 연결 {released}건을 해제했습니다.")
             return redirect(url_for("index"))
         flash("영수증을 복원했습니다. 필요한 경우 대장 연결을 다시 확인하세요.")
@@ -425,7 +423,7 @@ def export():
     writer = csv.writer(buf)
     writer.writerow(["가맹점", "거래일", "금액(원)", "승인번호"])
     with db() as con:
-        for row in confirmed(con):
+        for row in confirmed(con, read_filters(request.args)):
             writer.writerow([quote_cell(row[k]) for k in FIELDS])
     return Response(
         buf.getvalue().encode("utf-8-sig"),

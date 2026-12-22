@@ -11,7 +11,7 @@ import zipfile
 from datetime import date, datetime
 
 from recognition import clean, money_text
-from workspace import key
+from receipt_fields import key
 
 HEADERS = ("가맹점", "거래일", "금액(원)", "승인번호")
 COLUMNS = ("merchant", "day", "amount", "approval")

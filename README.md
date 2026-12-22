@@ -68,6 +68,8 @@ Windows에서는 백업 파일을 실행 파일 위에 놓으세요. Linux 실�
 
 ## 테스트와 데스크톱 빌드
 
+`receipt_fields.py`는 입력과 조회 조건을 검사합니다. `matching.py`는 장부 행과 확정 영수증만 받아 수동 연결, 승인번호, 금액 순으로 대조합니다. 두 파일의 규칙은 웹 서버나 OCR 없이 `python -m unittest test_receipt_rules`로 검사할 수 있습니다. 영수증을 고치거나 보관할 때는 `review_app.py`에서 시작한 한 트랜잭션 안에서 `workspace.py`가 이력과 대장 연결을 함께 갱신합니다.
+
 ```sh
 .venv/bin/python -m unittest discover -v
 ```
