@@ -432,3 +432,15 @@ class CrossCheck(unittest.TestCase):
                             r["available"], len(same_store(ledger[r["seq"]]))
                         )
                 self.assertEqual(len(matches), len(set(matches.values())))
+
+
+class DesktopBundle(unittest.TestCase):
+    def test_packaged_templates_cover_every_workspace_screen(self):
+        from scripts.desktop import ASSETS
+
+        listed = ASSETS["templates"].split()
+        self.assertCountEqual(listed, app.jinja_env.list_templates())
+        for folder, names in ASSETS.items():
+            for name in names.split():
+                path = ROOT / folder / name
+                self.assertTrue(path.is_file(), str(path))
