@@ -10,7 +10,6 @@ from collections import Counter
 
 from flask import (
     Blueprint,
-    Response,
     abort,
     flash,
     redirect,
@@ -19,6 +18,7 @@ from flask import (
     url_for,
 )
 
+from downloads import csv_attachment
 from imports import COLUMNS, HEADERS, parse_ledger
 from matching import (
     changes_since,
@@ -87,14 +87,6 @@ def select_page(found, page):
     pages = max(1, (len(found) + PER_PAGE - 1) // PER_PAGE)
     page = min(page, pages)
     return found[(page - 1) * PER_PAGE : page * PER_PAGE], page, pages
-
-
-def csv_attachment(out, name):
-    return Response(
-        out.getvalue().encode("utf-8-sig"),
-        mimetype="text/csv",
-        headers={"Content-Disposition": f"attachment; filename={name}.csv"},
-    )
 
 
 def saved_result(con, book, saved_id):

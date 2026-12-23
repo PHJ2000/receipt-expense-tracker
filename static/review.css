@@ -1614,3 +1614,46 @@ select {
   outline-offset: -2px;
   background: var(--light);
 }
+.monthly-totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 18px 0;
+  font-variant-numeric: tabular-nums;
+}
+.monthly-totals > div {
+  padding: 20px;
+  border-radius: 14px;
+  background: var(--light);
+  color: var(--pine);
+}
+.monthly-totals > div:last-child {
+  background: var(--pine);
+  color: white;
+}
+.monthly-totals b {
+  display: block;
+  margin-top: 6px;
+  font-size: clamp(20px, 2.2vw, 28px);
+}
+.monthly {
+  overflow-wrap: anywhere;
+}
+.monthly td small {
+  padding-left: 6px;
+  color: var(--muted);
+}
+@media (max-width: 860px) {
+  .monthly-totals {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .monthly-totals > div {
+    padding: 14px;
+  }
+}
+.monthly > p {
+  margin: 10px 0;
+}
+.monthly table {
+  margin-top: 16px;
+}

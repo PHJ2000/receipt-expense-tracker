@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import io
 import json
@@ -12,7 +13,8 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 import xlsxwriter
 from flask import Blueprint, abort, render_template, request, send_file
 
-from receipt_fields import read_filters
+from downloads import csv_attachment
+from receipt_fields import quote_cell, read_filters
 from workspace import confirmed, projects
 
 LIMIT = 50000
@@ -44,8 +46,7 @@ def group(rows, field):
     )
 
 
-def statement(con):
-    filters = read_filters(request.args)
+def report_rows(con, filters):
     if filters["state"] not in ("", "done"):
         abort(400)
     rows = confirmed(con, filters).fetchmany(LIMIT + 1)
@@ -53,6 +54,12 @@ def statement(con):
         abort(
             422, "보고서는 확정 50,000건까지 만듭니다. 기간이나 프로젝트를 좁혀 주세요."
         )
+    return rows
+
+
+def statement(con):
+    filters = read_filters(request.args)
+    rows = report_rows(con, filters)
     summary = {
         "categories": group(rows, "category"),
         "months": group(rows, "month"),
@@ -266,6 +273,84 @@ def packet(con, report, private):
         raise
 
 
+def previous_month(month):
+    if not month or month < "0001-02":
+        return None
+    year, number = map(int, month.split("-"))
+    return f"{year - 1:04d}-12" if number == 1 else f"{year:04d}-{number - 1:02d}"
+
+
+def compare_months(con, filters):
+    month = filters["month"]
+    previous = previous_month(month)
+    if not previous:
+        abort(400, "비교할 거래 월을 선택해 주세요.")
+
+    def totals(period):
+        rows = report_rows(con, dict(filters, month=period))
+        return {g["label"]: g for g in group(rows, "category")}
+
+    before, now = totals(previous), totals(month)
+    items = []
+    for label in before.keys() | now.keys():
+        a, b = before.get(label, {}), now.get(label, {})
+        amounts = a.get("amount", 0), b.get("amount", 0)
+        items.append(
+            {
+                "label": label,
+                "before": amounts[0],
+                "now": amounts[1],
+                "before_n": a.get("n", 0),
+                "now_n": b.get("n", 0),
+                "change": amounts[1] - amounts[0],
+            }
+        )
+    items.sort(key=lambda item: (-abs(item["change"]), item["label"]))
+    total = {
+        key: sum(row[key] for row in items)
+        for key in ("before", "now", "change", "before_n", "now_n")
+    }
+    content = json.dumps([month, items], sort_keys=True).encode()
+    return {
+        "previous": previous,
+        "month": month,
+        "items": items,
+        "total": total,
+        "fingerprint": hashlib.sha256(content).hexdigest(),
+    }
+
+
+def monthly_csv(data):
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(
+        [
+            "분류",
+            "전월",
+            "전월 건수",
+            "전월 금액(원)",
+            "선택 월",
+            "선택 월 건수",
+            "선택 월 금액(원)",
+            "증감(원)",
+        ]
+    )
+    for row in [*data["items"], dict(data["total"], label="합계")]:
+        writer.writerow(
+            [
+                quote_cell(row["label"]),
+                data["previous"],
+                row["before_n"],
+                row["before"],
+                data["month"],
+                row["now_n"],
+                row["now"],
+                row["change"],
+            ]
+        )
+    return csv_attachment(out, "monthly-change-" + data["month"])
+
+
 def report_routes(db):
     bp = Blueprint("statements", __name__)
 
@@ -287,8 +372,28 @@ def report_routes(db):
             return render_template("print.html", **report)
         report["rows"] = report["rows"][(page - 1) * page_size : page * page_size]
         return render_template(
-            "report.html", **report, projects=teams, page=page, pages=pages
+            "report.html",
+            **report,
+            projects=teams,
+            page=page,
+            pages=pages,
+            comparison_month=report["filters"]["month"] or report["last"][:7],
         )
+
+    @bp.route("/report/compare", methods=["GET", "POST"])
+    def compare():
+        filters = read_filters(request.args)
+        with db() as con:
+            con.execute("BEGIN")
+            data = compare_months(con, filters)
+        if request.method == "POST":
+            if request.form.get("fingerprint") != data["fingerprint"]:
+                abort(
+                    409,
+                    "두 달의 지출 집계가 바뀌었습니다. 다시 조회한 뒤 저장해 주세요.",
+                )
+            return monthly_csv(data)
+        return render_template("month_compare.html", filters=filters, **data)
 
     @bp.post("/report/download")
     def download():

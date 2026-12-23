@@ -1,0 +1,53 @@
+{% extends 'base.html' %}
+{% block title %}전월과 비교{% endblock %}
+{% macro detail(period, row, field) %}
+  {% if row[field ~ '_n'] %}
+    <a href="{{url_for('statements.summary',**dict(filters,month=period,category=row.label))}}"
+       aria-label="{{period}} {{row.label}} {{row[field]|won}} 상세 보기">{{row[field]|won}}</a>
+    <small>{{row[field ~ '_n']}}건</small>
+  {% else %}0원 <small>0건</small>{% endif %}
+{% endmacro %}
+{% macro difference(value) %}
+  {{'+' if value > 0}}{{value|won}}
+{% endmacro %}
+{% block body %}
+<div class="intro line">
+  <h1>전월과 비교</h1>
+  <a href="{{url_for('statements.summary',**filters)}}">{{month}} 보고서</a>
+</div>
+<section class="panel monthly">
+  <h2>확정한 지출</h2>
+  <p>{{filters.project or '모든 프로젝트'}} · {{filters.category or '모든 분류'}}{% if filters.q %} · 검색어 “{{filters.q}}”{% endif %}</p>
+  <div class="monthly-totals">
+    <div><span>{{previous}} · {{total.before_n}}건</span><b>{{total.before|won}}</b></div>
+    <div><span>{{month}} · {{total.now_n}}건</span><b>{{total.now|won}}</b></div>
+    <div><span>전월 대비</span><b>{{difference(total.change)}}</b></div>
+  </div>
+  <p>등록한 확정 지출만 비교합니다. 두 달 모두 증빙을 빠짐없이 등록했는지 확인하세요.</p>
+</section>
+{% if items %}
+<section class="panel monthly">
+  <div class="line">
+    <h2>분류별 증감</h2>
+    <form method="post" action="{{url_for('statements.compare',**filters)}}">
+      <input type="hidden" name="fingerprint" value="{{fingerprint}}">
+      <button>{{icon('down')}}월별 차이 CSV</button>
+    </form>
+  </div>
+  <p>변동 금액이 큰 순서입니다. 금액을 눌러 해당 월과 분류의 지출을 확인하세요.</p>
+  <table class="stack report">
+    <thead><tr><th>분류</th><th class="num">{{previous}}</th><th class="num">{{month}}</th><th class="num">증감</th></tr></thead>
+    <tbody>{% for item in items %}
+      <tr>
+        <td data-label="분류"><b>{{item.label}}</b></td>
+        <td class="num" data-label="{{previous}}">{{detail(previous,item,'before')}}</td>
+        <td class="num" data-label="{{month}}">{{detail(month,item,'now')}}</td>
+        <td class="num" data-label="증감"><b>{{difference(item.change)}}</b></td>
+      </tr>
+    {% endfor %}</tbody>
+  </table>
+</section>
+{% else %}
+<section class="panel empty"><h2>두 달 모두 확정한 지출이 없습니다.</h2><a href="/report">다른 달 조회</a></section>
+{% endif %}
+{% endblock %}

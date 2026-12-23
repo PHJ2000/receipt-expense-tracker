@@ -21,6 +21,7 @@ from flask import (
 )
 from werkzeug.exceptions import BadRequest, SecurityError
 
+from downloads import csv_attachment
 from ledger import ledger_routes
 from receipt_fields import (
     CATEGORIES,
@@ -133,7 +134,7 @@ def problem(error):
     messages = {
         413: "파일이 너무 큽니다. 10MB보다 작은 파일을 올려 주세요.",
         409: error.description
-        if error.description.startswith(("저장한 대조 결과", "대조 결과가"))
+        if error.description.startswith(("저장한 대조 결과", "대조 결과가", "두 달의 지출 집계"))
         else "목록이 변경되었습니다. 다시 조회한 뒤 진행하세요.",
         404: "해당 자료를 찾을 수 없습니다.",
         400: "검색 조건이나 주소를 확인해 주세요.",
@@ -425,11 +426,7 @@ def export():
     with db() as con:
         for row in confirmed(con, read_filters(request.args)):
             writer.writerow([quote_cell(row[k]) for k in FIELDS])
-    return Response(
-        buf.getvalue().encode("utf-8-sig"),
-        mimetype="text/csv",
-        headers={"Content-Disposition": "attachment; filename=reviewed-receipts.csv"},
-    )
+    return csv_attachment(buf, "reviewed-receipts")
 
 
 app.register_blueprint(ledger_routes(db))

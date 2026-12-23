@@ -20,7 +20,7 @@ MODELS = {
     "eng": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
 }
 ASSETS = {
-    "templates": "base.html backup.html detail_table.html ledger.html ledger_history.html parts.html print.html problem.html receipt_review.html receipts.html reconciliation.html unlinked.html report.html",
+    "templates": "base.html backup.html detail_table.html ledger.html ledger_history.html parts.html print.html problem.html receipt_review.html receipts.html reconciliation.html unlinked.html report.html month_compare.html",
     "static": "receipt.svg icons.svg paper.svg review.css review.js sample-ledger.csv",
     "static/fonts": "PretendardVariable.woff2 OFL.txt",
     "samples": "demo.png",

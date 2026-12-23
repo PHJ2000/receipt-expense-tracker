@@ -4,6 +4,7 @@ import csv
 import hashlib
 import io
 import json
+import re
 import secrets
 import sqlite3
 import tempfile
@@ -135,8 +136,6 @@ class StatementInputs(unittest.TestCase):
 
 class DesktopFlow(unittest.TestCase):
     def test_stale_report_is_not_exported(self):
-        import re
-
         page = self.client.get("/report").text
         current = re.search(r'name="fingerprint" value="(\w+)"', page)[1]
         self.client.post("/receipt/1/correct", data=dict(self.common, amount="4999"))
@@ -171,6 +170,96 @@ class DesktopFlow(unittest.TestCase):
             "project": "가을 전시",
             "purpose": "교육 자료",
         }
+
+    def monthly_form(self, url):
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        return {
+            "fingerprint": re.search(
+                r'name="fingerprint" value="(\w+)"', response.text
+            )[1]
+        }
+
+    def test_compare_december_with_january_without_detail_leak(self):
+        with db() as con:
+            for i, day, kind, cost in [
+                (2, "2026-12-31", "교통", "2000"),
+                (3, "2026-12-01", "숙박", "30000"),
+                (4, "2027-01-01", "교통", "1000"),
+                (5, "2027-01-31", "식비", "5000"),
+            ]:
+                con.execute(
+                    "INSERT INTO receipts VALUES(?,?,?,?,?,?,?,?,?)",
+                    (i, str(i), b"img", "", "비공개 가맹점", day, cost, "000777", 1),
+                )
+                con.execute(
+                    "INSERT INTO receipt_notes(receipt_id,category,project,purpose) VALUES(?,?,?,?)",
+                    (i, kind, "봄 행사", "가족 메모"),
+                )
+        url = "/report/compare?month=2027-01&project=봄+행사&q=가족"
+        response = self.client.post(url, data=self.monthly_form(url))
+        table = list(csv.reader(io.StringIO(response.data.decode("utf-8-sig"))))
+        self.assertEqual(
+            [r[0] for r in table], ["분류", "숙박", "식비", "교통", "합계"]
+        )
+        self.assertEqual(
+            table[-1][1:], ["2026-12", "2", "32000", "2027-01", "2", "6000", "-26000"]
+        )
+        for private in ["비공개", "가족", "봄", "000777"]:
+            self.assertNotIn(private, response.text)
+        response = self.client.get(url + "&category=교통")
+        self.assertIn("-1,000원", response.text)
+        self.assertNotIn("숙박", response.text)
+        self.assertNotIn("교통", self.client.get(url.replace("봄", "다른")).text)
+        self.assertNotIn("교통", self.client.get(url.replace("가족", "다른")).text)
+
+    def test_monthly_compare_excludes_drafts_and_archives(self):
+        with db() as con:
+            con.execute(
+                "INSERT INTO receipts VALUES(2,'d',X'00','','미확정','2026-12-01','5000','',0)"
+            )
+            con.execute(
+                "INSERT INTO receipts VALUES(3,'e',X'00','','보관','2026-12-01','12000','',1)"
+            )
+            con.execute("INSERT INTO receipt_notes(receipt_id,archived) VALUES(3,1)")
+        page = self.client.get("/report/compare?month=2026-12").text
+        self.assertIn("-4,500원", page)
+        self.assertIn("2026-12 · 0건", page)
+        self.assertNotIn("12,000원", page)
+        self.assertIn(
+            "2026-12 전월과 비교", self.client.get("/report?month=2026-12").text
+        )
+
+    def test_monthly_compare_checks_both_months_before_export(self):
+        url = "/report/compare?month=2026-12"
+        stamp = self.monthly_form(url)
+        with db() as con:
+            con.execute("UPDATE receipts SET amount='4501' WHERE id=1")
+        self.assertEqual(self.client.post(url, data=stamp).status_code, 409)
+        stamp = self.monthly_form(url)
+        with db() as con:
+            con.execute(
+                "INSERT INTO receipts VALUES(2,'d',X'00','','서점','2026-12-01','5000','',1)"
+            )
+        self.assertEqual(self.client.post(url, data=stamp).status_code, 409)
+        self.assertEqual(self.client.post(url).status_code, 409)
+        self.assertEqual(
+            self.client.post(url, data=self.monthly_form(url)).status_code, 200
+        )
+
+    def test_monthly_compare_has_no_ambiguous_period(self):
+        for query in [
+            "",
+            "month=0001-01",
+            "month=2024-13",
+            "month=2024-02&state=archive",
+        ]:
+            self.assertEqual(
+                self.client.get("/report/compare?" + query).status_code, 400
+            )
+        self.assertIn(
+            "두 달 모두 확정", self.client.get("/report/compare?month=2024-02").text
+        )
 
     def test_document_roundtrip_duplicate_and_page_limits(self):
         raw = pdf(2)
@@ -227,10 +316,12 @@ class DesktopFlow(unittest.TestCase):
             )
 
     def test_archive_excludes_active_data_and_checks_revision(self):
-        request = lambda rev, action: self.client.post(
-            "/receipt/1/archive",
-            data={"revision": rev, "action": action, "reason": "잘못 올림"},
-        )
+        def request(rev, action):
+            return self.client.post(
+                "/receipt/1/archive",
+                data={"revision": rev, "action": action, "reason": "잘못 올림"},
+            )
+
         self.assertEqual(request(0, "remove").status_code, 302)
         self.assertEqual(request(0, "restore").status_code, 409)
         self.assertIn("책마을", self.client.get("/?state=archive").text)
@@ -289,7 +380,10 @@ class DesktopFlow(unittest.TestCase):
                 project="https://example.org",
             ),
         )
-        send = lambda **params: self.client.post("/report/download", data=params)
+
+        def send(**params):
+            return self.client.post("/report/download", data=params)
+
         self.assertEqual(send(format="zip").status_code, 422)
         self.assertEqual(send(format="xlsx-invalid").status_code, 400)
         data = send(format="xlsx")
@@ -320,9 +414,10 @@ class DesktopFlow(unittest.TestCase):
 
     def test_restore_rejects_bad_keys_and_truncation(self):
         password = secrets.token_urlsafe(28)
-        send = lambda p, q: self.client.post(
-            "/backup", data={"password": p, "again": q}
-        )
+
+        def send(p, q):
+            return self.client.post("/backup", data={"password": p, "again": q})
+
         self.assertEqual(send("x", "x").status_code, 422)
         self.assertEqual(send(password, "other").status_code, 422)
         file = self.folder / "snapshot.rsn"
@@ -420,7 +515,11 @@ class CrossCheck(unittest.TestCase):
                         if mode == 2 and ids and not unique:
                             disputed_rows.add(seq)
                             disputed_receipts.update(ids)
-                        if unique and seq not in disputed_rows and ids[0] not in disputed_receipts:
+                        if (
+                            unique
+                            and seq not in disputed_rows
+                            and ids[0] not in disputed_receipts
+                        ):
                             paired[seq] = ids[0]
                             used.add(ids[0])
                 actual = reconcile(con, "b")

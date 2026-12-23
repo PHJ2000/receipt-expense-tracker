@@ -3,6 +3,9 @@
 {% block title %}지출 보고서{% endblock %}
 {% block body %}
 <div class="intro line"><h1>지출 보고서</h1>
+{% if comparison_month >= '0001-02' %}
+  <a class="btn soft" href="{{url_for('statements.compare',**dict(filters,month=comparison_month))}}">{{comparison_month}} 전월과 비교</a>
+{% endif %}
 {% if n and n<=500 %}<a class="btn border" href="{{url_for('statements.summary',print=1,**filters)}}" target="_blank" rel="noopener">{{icon('print')}}인쇄 미리 보기</a>{% endif %}</div>
 <section class="panel">{{filterbar(filters,projects,True)}}</section>
 {% if n %}
