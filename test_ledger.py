@@ -110,6 +110,76 @@ class ReconciliationTest(unittest.TestCase):
         self.assertEqual(self.client.get(saved).status_code, 404)
         self.assertEqual(len(self.results(url)), 36)
 
+    def save_form(self, url):
+        match = re.search(r'name="fingerprint" value="(\w+)"', self.client.get(url).text)
+        return {"fingerprint": match[1]}
+
+    def test_change_beyond_page_and_old_list_cannot_save_or_export(self):
+        with db() as con:
+            for i in range(4, 24):
+                con.execute(
+                    "INSERT INTO receipts VALUES(?,?,?,?,?,?,?,?,?)",
+                    (i, str(i), b"img", "", "문구점", "2026-11-28", "8000", "", 1),
+                )
+        url = self.upload("문구점,2026-11-28,8000,\n" * 40).location
+        initial = self.save_form(url)
+        saved = self.client.post(url + "/results", data=initial).location
+        self.assertIn("달라진 행 0건", self.client.get(saved).text)
+        with db() as con:
+            con.execute("UPDATE receipts SET amount='7999' WHERE id=23")
+        self.assertEqual(self.client.post(url + "/results", data=initial).status_code, 409)
+        diff = self.client.get(saved + "?changed=1&page=2").text
+        self.assertIn("달라진 행 40건", diff)
+        self.assertIn("후보 구성 또는 정보", diff)
+        self.assertIn('?page=2#row-40', diff)
+        self.assertIn('id="row-40"', self.client.get(url + "?page=2").text)
+        link = unescape(re.search(r'href="([^"]+/changes\.csv\?[^"]+)"', diff)[1])
+        response = self.client.get(link)
+        self.assertEqual(response.status_code, 200)
+        lines = list(csv.DictReader(io.StringIO(response.data.decode("utf-8-sig"))))
+        self.assertEqual(len(lines), 40)
+        self.assertEqual([r["대장 행"] for r in lines], [str(i) for i in range(1, 41)])
+        self.assertEqual(lines[0]["현재 후보 수"], lines[0]["저장 당시 후보 수"])
+        self.assertEqual(lines[0]["달라진 항목"], "후보 구성 또는 정보")
+        self.assertNotIn(b"A123", response.data)
+        self.assertNotIn(b"7999", response.data)
+        with db() as con:
+            con.execute("UPDATE receipts SET id=24 WHERE id=23")
+        self.assertEqual(self.client.get(link).status_code, 409)
+        self.assertEqual(self.client.get(saved + "/changes.csv").status_code, 409)
+        again = self.client.post(url + "/results", data=self.save_form(url))
+        self.assertNotEqual(saved, again.location)
+
+    def test_legacy_snapshot_compares_only_known_fields(self):
+        import json
+        from matching import result_digest
+
+        url = self.upload("문구점,2026-11-28,8000,\n").location
+        saved = self.client.post(url + "/results", data=self.save_form(url)).location
+        with db() as con:
+            row = con.execute("SELECT * FROM ledger_results").fetchone()
+            state = json.loads(row["payload"])
+            state[0].pop("evidence")
+            con.execute("UPDATE ledger_results SET fingerprint=?, payload=?",
+                        (result_digest(row["book"], state), json.dumps(state)))
+        view = self.client.get(saved).text
+        self.assertIn("이전 저장본", view)
+        self.assertIn("달라진 행 0건", view)
+        with db() as con:
+            con.execute("UPDATE receipts SET amount='7000' WHERE id=1")
+        self.assertIn("달라진 행 1건", self.client.get(saved).text)
+        self.assertEqual(self.results(saved)[0]["영수증 금액(원)"], "8000")
+
+    def test_matched_receipt_details_changed_without_changing_count(self):
+        url = self.upload("문구점,2026-11-28,8000,\n").location
+        saved = self.client.post(url + "/results", data=self.save_form(url)).location
+        with db() as con:
+            con.execute("UPDATE receipts SET approval='000016' WHERE id=1")
+        view = self.client.get(saved).text
+        self.assertIn("달라진 행 1건", view)
+        self.assertIn("연결 증빙 정보", view)
+        self.assertNotIn("000016", view)
+
     def unused_csv(self, url, query=""):
         page = self.client.get(url + "/unlinked" + query)
         self.assertEqual(page.status_code, 200)

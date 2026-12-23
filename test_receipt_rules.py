@@ -59,6 +59,14 @@ class MatchingRules(unittest.TestCase):
             result_digest("장부", result_state(focused)),
         )
 
+    def test_evidence_is_not_affected_by_order_or_nontransaction_fields(self):
+        items = [dict(self.item, id=i) for i in range(1, 9)]
+        before = result_state(match_rows([self.row], items))
+        after = result_state(match_rows([self.row], [dict(r, purpose="다름") for r in reversed(items)]))
+        self.assertEqual(before, after)
+        items[-1]["id"] = 18
+        self.assertNotEqual(before, result_state(match_rows([self.row], items)))
+
     def test_manual_choice_precedes_unique_amount_match(self):
         entries = [dict(self.row, seq=1, chosen=17, amount=2300), dict(self.row, seq=2)]
         chosen, free = match_rows(entries, [self.item])

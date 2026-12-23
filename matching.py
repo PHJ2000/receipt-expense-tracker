@@ -13,6 +13,7 @@ class Buckets:
     def __init__(self, rows):
         self.all = defaultdict(list)
         self.by_code = defaultdict(list)
+        self._signatures = {}
         for row in rows:
             group = (row["day"], key(row["merchant"]))
             code = row["approval"].upper()
@@ -32,6 +33,21 @@ class Buckets:
             self.by_code.get((group, amount, code), ()),
             self.by_code.get((group, amount, ""), ()),
         )
+
+    def signature(self, groups):
+        # The lists belong to this immutable index. Compute each list once
+        # even when thousands of entries have the same merchant or code.
+        parts = []
+        for group in groups:
+            if not group:
+                continue
+            token = id(group)
+            if token not in self._signatures:
+                self._signatures[token] = _digest(
+                    [receipt_proof(r) for r in sorted(group, key=lambda x: x["id"])]
+                )
+            parts.append(self._signatures[token])
+        return _digest(parts) if parts else None
 
     def has_merchant(self, row):
         return ((row["day"], key(row["merchant"])), None) in self.all
@@ -134,6 +150,7 @@ def _describe(rows, items, used, conflicts, focus):
         row["options"] = []
         row["available"] = 0
         if row["match"]:
+            row["evidence"] = receipt_proof(row["match"])
             row["status"] = (
                 "일치" if row["amount"] == row["match"]["amount"] else "금액 불일치"
             )
@@ -142,6 +159,7 @@ def _describe(rows, items, used, conflicts, focus):
         candidates = open_items.find(row, "후보")
         count = sum(map(len, candidates))
         row["available"] = count
+        row["evidence"] = open_items.signature(candidates)
         if row["conflict"]:
             row["status"] = "수동 확인"
         elif not count:
@@ -169,13 +187,46 @@ def result_state(rows):
             "receipt": r["match"]["id"] if r["match"] else None,
             "amount": r["match"]["amount"] if r["match"] else None,
             "available": r["available"],
+            "evidence": r["evidence"],
             "conflict": bool(r.get("conflict")),
         }
         for r in rows
     ]
 
 
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def receipt_proof(item):
+    return _digest(
+        {k: item[k] for k in ("id", "day", "merchant", "approval", "amount")}
+    )
+
+
 def result_digest(book, state):
-    return hashlib.sha256(
-        json.dumps([book, state], sort_keys=True).encode()
-    ).hexdigest()
+    return _digest([book, state])
+
+
+def changes_since(old, current):
+    """Earlier snapshots know the count, not which candidates were available."""
+    fields = {
+        "status": "대조 결과",
+        "receipt": "연결 영수증",
+        "method": "연결 근거",
+        "amount": "영수증 금액",
+        "available": "후보 수",
+        "conflict": "승인번호 중복",
+    }
+    changes = [name for field, name in fields.items() if old[field] != current[field]]
+    if (
+        "evidence" in old
+        and old["evidence"] != current["evidence"]
+        and old["receipt"] == current["receipt"]
+        and old["amount"] == current["amount"]
+        and old["available"] == current["available"]
+    ):
+        changes.append(
+            "연결 증빙 정보" if current["receipt"] else "후보 구성 또는 정보"
+        )
+    return changes

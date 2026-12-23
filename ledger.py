@@ -20,7 +20,14 @@ from flask import (
 )
 
 from imports import COLUMNS, HEADERS, parse_ledger
-from matching import explain_unused, match_book, result_digest, result_state
+from matching import (
+    changes_since,
+    explain_unused,
+    match_book,
+    receipt_proof,
+    result_digest,
+    result_state,
+)
 from receipt_fields import key, quote_cell
 from workspace import ACTIVE, JOINED
 
@@ -106,6 +113,50 @@ def saved_result(con, book, saved_id):
     if result_digest(book, state) != saved["fingerprint"]:
         abort(409, "저장한 대조 결과가 손상되었습니다. 백업을 확인하세요.")
     return saved, state
+
+
+def changed_csv(changes, saved_id):
+    out = io.StringIO()
+    writer = csv.writer(out)
+    fields = [
+        "대조 결과",
+        "영수증 번호",
+        "금액(원)",
+        "연결 근거",
+        "후보 수",
+        "승인번호 중복",
+    ]
+    writer.writerow(
+        [
+            "대장 행",
+            "거래일",
+            "가맹점",
+            "대장 금액(원)",
+            "달라진 항목",
+            *(f"{when} {field}" for when in ("저장 당시", "현재") for field in fields),
+        ]
+    )
+    for row, old, now, reasons in changes:
+        values = [
+            row["seq"],
+            row["day"],
+            row["merchant"],
+            row["amount"],
+            " · ".join(reasons),
+        ]
+        for state in (old, now):
+            values.extend(
+                [
+                    state["status"],
+                    state["receipt"],
+                    state["amount"],
+                    state["method"],
+                    state["available"],
+                    "예" if state["conflict"] else "아니요",
+                ]
+            )
+        writer.writerow(map(quote_cell, values))
+    return csv_attachment(out, f"reconciliation-changes-{saved_id}")
 
 
 def ledger_routes(db):
@@ -301,6 +352,7 @@ def ledger_routes(db):
             )
         return redirect(url_for(".history", book=book, saved_id=saved_id))
 
+    @bp.get("/ledger/<book>/results/<int:saved_id>/changes.csv", endpoint="changes_csv")
     @bp.get("/ledger/<book>/results/<int:saved_id>")
     def history(book, saved_id):
         with db() as con:
@@ -311,11 +363,20 @@ def ledger_routes(db):
         if [r["seq"] for r in current] != [r["seq"] for r in state]:
             abort(409)
         diff = request.args.get("changed") == "1"
-        pairs = list(zip(rows, state, current, strict=True))
-        changes = [entry for entry in pairs if entry[1] != entry[2]]
+        pairs = [
+            (row, old, now, changes_since(old, now))
+            for row, old, now in zip(rows, state, current, strict=True)
+        ]
+        changes = [entry for entry in pairs if entry[3]]
+        fingerprint = result_digest(book, current)
+        if request.endpoint == "ledger.changes_csv":
+            if request.args.get("version") != fingerprint:
+                abort(409, "대조 결과가 바뀌었습니다. 다시 비교하고 저장하세요.")
+            return changed_csv(changes, saved_id)
         selected = changes if diff else pairs
-        pages = max(1, (len(selected) + PER_PAGE - 1) // PER_PAGE)
-        page = min(pages, max(1, request.args.get("page", 1, type=int)))
+        visible, page, pages = select_page(
+            selected, max(1, request.args.get("page", 1, type=int))
+        )
         return render_template(
             "ledger_history.html",
             book=book,
@@ -325,8 +386,11 @@ def ledger_routes(db):
             changed=len(changes),
             diff=diff,
             total=len(rows),
-            matched=sum(r["amount"] for r, old, _ in pairs if old["status"] == "일치"),
-            pairs=selected[(page - 1) * PER_PAGE : page * PER_PAGE],
+            matched=sum(r["amount"] for r, old, _, _ in pairs if old["status"] == "일치"),
+            pairs=visible,
+            per_page=PER_PAGE,
+            version=fingerprint,
+            legacy=any("evidence" not in old for old in state),
         )
 
     @bp.post("/ledger/<book>/results/<int:saved_id>/delete")
@@ -363,7 +427,7 @@ def ledger_routes(db):
                 flash("수동 연결을 해제하고 다시 대조했습니다.")
             elif rid in {x["id"] for x in row["options"]} and not row["match"]:
                 current = row["options"][0]
-                if request.form.get("snapshot") != proof(current):
+                if request.form.get("snapshot") != receipt_proof(current):
                     flash("영수증이 변경됐습니다. 원본과 금액을 다시 확인하세요.")
                 else:
                     con.execute(
@@ -419,8 +483,6 @@ def ledger_routes(db):
         suffix = f"-saved-{saved_id}" if saved_id is not None else ""
         return csv_attachment(out, "reconciliation" + suffix)
 
-    @bp.app_template_global()
-    def proof(item):
-        return hashlib.sha256(json.dumps(item, sort_keys=True).encode()).hexdigest()
+    bp.add_app_template_global(receipt_proof, "proof")
 
     return bp

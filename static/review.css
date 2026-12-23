@@ -1607,3 +1607,10 @@ select {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.ledger tr:target {
+  scroll-margin: 2rem;
+  outline: 2px solid var(--pine);
+  outline-offset: -2px;
+  background: var(--light);
+}

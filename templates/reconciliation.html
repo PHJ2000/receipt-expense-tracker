@@ -46,7 +46,7 @@
   <tbody>
   {% for r in rows %}
     {% set action=url_for('ledger.choose',book=book,seq=r.seq,page=page,**filters) %}
-    <tr>
+    <tr id="row-{{r.seq}}">
       <td data-label="행">{{r.seq}}</td>
       <td data-label="거래 내역"><b>{{r.merchant}}</b><small class="block">{{r.day}}{% if r.approval %} · 승인 {{r.approval}}{% endif %}</small></td>
       <td data-label="대장 금액">{{r.amount|won}}</td>

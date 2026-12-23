@@ -23,17 +23,25 @@
       <a class="btn {{'border' if not diff}}" href="{{url_for('ledger.history',book=book,saved_id=saved.id,changed=1)}}">달라진 행 {{changed}}건</a>
     </div>
   </div>
-  <p>저장한 시점의 연결과 현재 상태를 비교합니다. 이 화면에서 영수증이나 연결을 변경하지 않습니다.</p>
+  {% if legacy %}<p class="flash">이전 저장본에는 증빙 비교 정보가 없습니다. 당시 기록한 상태와 후보 수 등만 비교합니다. 지금 전체 결과를 새로 저장하면 이후 후보 교체도 확인할 수 있습니다.</p>
+  {% else %}<p>후보 수가 같아도 증빙 번호와 거래 정보를 비교합니다. 사진과 메모는 제외합니다.</p>{% endif %}
+  {% if changed %}
+  <div class="line"><p>변경 내역에는 승인번호 원문이 들어가지 않습니다.</p>
+    <a class="btn border" href="{{url_for('ledger.changes_csv',book=book,saved_id=saved.id,version=version)}}">변경 내역 CSV</a>
+  </div>
+  {% endif %}
   {% if pairs %}
   <table class="stack ledger">
     <thead><tr><th>행</th><th>거래 내역</th><th>대장 금액</th><th>저장 당시</th><th>현재</th></tr></thead>
-    <tbody>{% for row,old,now in pairs %}
+    <tbody>{% for row,old,now,reasons in pairs %}
       <tr>
         <td data-label="행">{{row.seq}}</td>
         <td data-label="거래 내역"><b>{{row.merchant}}</b><small class="block">{{row.day}} · {{row.approval or '승인번호 없음'}}</small></td>
         <td data-label="대장 금액">{{row.amount|won}}</td>
         <td data-label="저장 당시">{{result(old)}}</td>
-        <td data-label="현재">{% if old!=now %}<span class="tag">변경</span> {{result(now)}}{% else %}동일{% endif %}</td>
+        <td data-label="현재">{% if reasons %}<span class="tag">변경</span> {{result(now)}}
+          <small class="block">{{reasons|join(' · ')}}</small>
+          <a href="{{url_for('ledger.show', book=book, page=(row.seq-1)//per_page+1, _anchor='row-' ~ row.seq)}}" aria-label="{{row.seq}}행 대조에서 확인">대조에서 확인</a>{% else %}{{"기록 항목 동일" if legacy else "동일"}}{% endif %}</td>
       </tr>
     {% endfor %}</tbody>
   </table>
