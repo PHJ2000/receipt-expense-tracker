@@ -1,5 +1,6 @@
 import csv
 import io
+from html import unescape
 import re
 import tempfile
 import unittest
@@ -108,3 +109,63 @@ class ReconciliationTest(unittest.TestCase):
         self.assertEqual(self.client.post(saved + "/delete", data={"confirm": fingerprint}).status_code, 302)
         self.assertEqual(self.client.get(saved).status_code, 404)
         self.assertEqual(len(self.results(url)), 36)
+
+    def unused_csv(self, url, query=""):
+        page = self.client.get(url + "/unlinked" + query)
+        self.assertEqual(page.status_code, 200)
+        link = unescape(re.search(r'href="([^"]+/unlinked\.csv\?[^"]+)"', page.text)[1])
+        result = self.client.get(link)
+        self.assertEqual(result.status_code, 200)
+        data = result.data.decode("utf-8-sig")
+        return link, list(csv.DictReader(io.StringIO(data)))
+
+    def test_reverse_view_explains_only_active_receipts_within_the_book_dates(self):
+        with db() as con:
+            for rid, shop, date, code in [
+                (4, "기간전", "2026-11-27", ""),
+                (5, "기간후", "2026-11-30", ""),
+                (6, "=네거리", "2026-11-29", "+10"),
+                (7, "보관함", "2026-11-28", ""),
+            ]:
+                con.execute("INSERT INTO receipts VALUES(?,?,?,?,?,?,?,?,?)",
+                            (rid, str(rid), b"photo", "scan", shop, date, "4500", code, 1))
+            con.execute("INSERT INTO receipt_notes(receipt_id, archived) VALUES(7,1)")
+        url = self.upload("문구점,2026-11-28,8000,A900\n카페,2026-11-29,1000,\n").location
+        link, items = self.unused_csv(url)
+        self.assertEqual([i["영수증 번호"] for i in items], ["2", "6"])
+        self.assertEqual([i["미연결 구분"] for i in items], ["승인번호 다름", "동일 거래처 없음"])
+        self.assertEqual(items[1]["가맹점"], "'=네거리")
+        self.assertEqual(items[1]["승인번호"], "'+10")
+        self.assertNotIn("photo", str(items))
+        self.assertNotIn("scan", str(items))
+        self.assertEqual(len(self.unused_csv(url, "?q=a123")[1]), 1)
+        self.assertEqual(self.client.get(url + "/unlinked?reason=없음").status_code, 400)
+        self.assertEqual(self.client.get(url + "/unlinked?q="+"x"*101).status_code, 400)
+        self.assertEqual(self.client.get(url + "/unlinked.csv").status_code, 409)
+        with db() as con:
+            con.execute("UPDATE receipts SET amount='100' WHERE id=2")
+        self.assertEqual(self.client.get(link).status_code, 409)
+
+    def test_unlinked_pages_include_candidates_beyond_fifteen_and_keep_old_results(self):
+        with db() as con:
+            con.executemany("INSERT INTO receipts VALUES(?,?,?,?,?,?,?,?,?)", [
+                (rid, str(rid), b"photo", "", "문구점", "2026-11-28", "8000", "", 1)
+                for rid in range(4, 44)
+            ])
+        url = self.upload("문구점,2026-11-28,8000,\n기타,2026-11-28,700,\n").location
+        self.assertNotIn("영수증 43번 연결", self.client.get(url).text)
+        self.assertIn("#43 사진", self.client.get(url + "/unlinked?page=2").text)
+        link, items = self.unused_csv(url, "?reason=연결+후보+있음&page=2")
+        self.assertEqual(len(items), 42)
+        self.assertEqual(items[-1]["후보 행 수"], "1")
+        view = self.client.get(url + "?evidence=43&candidates=1").text
+        self.assertIn("영수증 43번 연결", view)
+        self.assertNotIn(">기타<", view)
+        proof = re.search(r'name="snapshot" value="(\w+)"', view)[1]
+        self.client.post(url + "/1", data={"receipt": "43", "snapshot": proof})
+        self.assertEqual(self.results(url)[0]["연결된 영수증"], "43")
+        self.assertEqual(self.client.get(link).status_code, 409)
+        other = self.unused_csv(url)[1]
+        self.assertEqual(len(other), 41)
+        self.assertEqual({r["미연결 구분"] for r in other}, {"다른 증빙 연결"})
+        self.assertNotIn("43", [r["영수증 번호"] for r in other])

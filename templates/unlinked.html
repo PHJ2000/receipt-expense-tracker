@@ -1,0 +1,73 @@
+{% extends 'base.html' %}
+{% from 'parts.html' import pages_nav %}
+{% block title %}미연결 영수증{% endblock %}
+{% block body %}
+<div class="line intro">
+  <div>
+    <small>{{label or '대장 ' ~ book[:8]}}</small>
+    <h1>미연결 영수증</h1>
+  </div>
+  <a class="btn border" href="{{url_for('ledger.show',book=book)}}">거래별 대조로</a>
+</div>
+<section class="panel">
+  <div class="line">
+    <h2>연결되지 않은 증빙 {{count}}건</h2>
+    <span>{{start}} ~ {{end}}</span>
+  </div>
+  <p>이 기간의 확정 영수증입니다. 다른 카드나 현금 결제도 포함될 수 있습니다.</p>
+  <div class="stats">
+    {% for reason in ('',) + reasons %}
+    <a href="{{url_for('ledger.unlinked',book=book,reason=reason)}}" {% if filters.reason==reason %}aria-current="true"{% endif %}>
+      {{reason or '전체'}}<b>{{counts[reason] if reason else count}}건</b>
+    </a>
+    {% endfor %}
+  </div>
+  <details>
+    <summary>대조 기준과 확인 방법</summary>
+    <p>대장에 적힌 가장 이른 거래일부터 마지막 거래일까지 결제한 영수증을 확인합니다. 검토 대기와 보관함은 제외합니다.</p>
+    <p>거래일과 가맹점이 같고 승인번호가 충돌하지 않는 행을 찾습니다. 다른 증빙이 연결된 행은 거래별 대조에서 확인하세요. 금액이 다를 수 있으니 사진과 대장을 함께 확인하세요.</p>
+  </details>
+</section>
+<section class="panel">
+  <form class="filters for-unused" role="search">
+    <label>구분<select name="reason">
+      <option value="">전체</option>
+      {% for k in reasons %}<option {% if filters.reason==k %}selected{% endif %}>{{k}}</option>{% endfor %}
+    </select></label>
+    <label>영수증 검색<input type="search" name="q" value="{{filters.q}}" placeholder="번호·가맹점·날짜·금액·승인번호" maxlength="100"></label>
+    <div class="actions"><button>조회</button><a class="btn ghost" href="{{url_for('ledger.unlinked',book=book)}}">초기화</a></div>
+  </form>
+  <div class="registry line">
+    <h2>조회 {{found}}건 <span>{{total|won}}</span></h2>
+    {% if found %}
+    <a class="btn" href="{{url_for('ledger.unlinked_csv',book=book,at=fingerprint,**filters)}}">{{icon('down')}}조회 결과 CSV</a>
+    {% endif %}
+  </div>
+  {% if rows %}
+  <table class="stack ledger">
+    <thead><tr><th>영수증</th><th>결제 내역</th><th>금액</th><th>구분</th><th>대장 확인</th></tr></thead>
+    <tbody>
+      {% for item in rows %}
+      <tr>
+        <td data-label="영수증"><a target="_blank" rel="noopener" href="{{url_for('review',rid=item.id)}}">#{{item.id}} 사진 ↗</a></td>
+        <td data-label="결제 내역"><b>{{item.merchant}}</b><small class="block">{{item.day}}{% if item.approval %} · 승인 {{item.approval}}{% endif %}</small></td>
+        <td data-label="금액">{{item.amount|won}}</td>
+        <td data-label="구분">{{item.reason}}</td>
+        <td data-label="대장 확인">
+          {% if item.candidates %}
+            <a class="btn soft mini" href="{{url_for('ledger.show',book=book,evidence=item.id,candidates=1)}}">후보 {{item.candidates}}행 보기</a>
+          {% else %}
+            <a href="{{url_for('ledger.show',book=book,q=item.day)}}">같은 날짜 보기</a>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p>CSV에는 검색 조건에 맞는 모든 쪽의 영수증 번호, 거래 정보, 승인번호와 미연결 구분이 들어갑니다. 사진은 포함하지 않습니다.</p>
+  {% else %}
+  <p class="empty">{{'조건에 맞는 영수증이 없습니다.' if count else '이 기간의 확정 영수증은 모두 연결됐습니다.'}}</p>
+  {% endif %}
+  {{pages_nav("ledger.unlinked",page,pages,dict(filters,book=book))}}
+</section>
+{% endblock %}

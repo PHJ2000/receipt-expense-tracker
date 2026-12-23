@@ -20,15 +20,20 @@ from flask import (
 )
 
 from imports import COLUMNS, HEADERS, parse_ledger
-from matching import match_rows, result_digest, result_state
+from matching import explain_unused, match_book, result_digest, result_state
 from receipt_fields import key, quote_cell
 from workspace import ACTIVE, JOINED
 
 STATES = ("일치", "금액 불일치", "수동 확인", "금액 차이 후보", "증빙 누락")
 PER_PAGE = 32
+UNUSED = ("연결 후보 있음", "다른 증빙 연결", "승인번호 다름", "동일 거래처 없음")
 
 
 def reconcile(con, book, focus=None):
+    return ledger_data(con, book, focus)[0]
+
+
+def ledger_data(con, book, focus=None):
     rows = con.execute(
         "SELECT * FROM ledger_rows WHERE book=? ORDER BY seq", (book,)
     ).fetchall()
@@ -41,7 +46,7 @@ def reconcile(con, book, focus=None):
         WHERE confirmed=1 AND {ACTIVE} AND day BETWEEN ? AND ? ORDER BY id""",
         (min(r["day"] for r in rows), max(r["day"] for r in rows)),
     )
-    return match_rows(rows, receipts, focus)
+    return match_book(rows, receipts, focus)
 
 
 def choose_filters():
@@ -61,7 +66,28 @@ def choose_filters():
         )
     ):
         abort(400)
-    return {"result": status, "q": q, "page": page, "evidence": evidence}
+    filters = {"result": status, "q": q, "page": page, "evidence": evidence}
+    if request.args.get("candidates") == "1" and evidence:
+        filters["candidates"] = "1"
+    return filters
+
+
+def contains(row, term, fields):
+    return not term or any(term in key(str(row[k])) for k in fields)
+
+
+def select_page(found, page):
+    pages = max(1, (len(found) + PER_PAGE - 1) // PER_PAGE)
+    page = min(page, pages)
+    return found[(page - 1) * PER_PAGE : page * PER_PAGE], page, pages
+
+
+def csv_attachment(out, name):
+    return Response(
+        out.getvalue().encode("utf-8-sig"),
+        mimetype="text/csv",
+        headers={"Content-Disposition": f"attachment; filename={name}.csv"},
+    )
 
 
 def saved_result(con, book, saved_id):
@@ -145,7 +171,7 @@ def ledger_routes(db):
         focus = filters["evidence"]
         with db() as con:
             con.execute("BEGIN")
-            rows = reconcile(con, book, int(focus) if focus else None)
+            rows, unused = ledger_data(con, book, int(focus) if focus else None)
             meta = con.execute(
                 "select label from ledger_info where book=?", (book,)
             ).fetchone()
@@ -160,16 +186,10 @@ def ledger_routes(db):
             r
             for r in rows
             if (not filters["result"] or r["status"] == filters["result"])
-            and (
-                not q
-                or any(
-                    q in key(str(r[k]))
-                    for k in ("merchant", "day", "approval", "amount")
-                )
-            )
+            and (not filters.get("candidates") or r["options"])
+            and contains(r, q, ("merchant", "day", "approval", "amount"))
         ]
-        pages = max(1, (len(found) + PER_PAGE - 1) // PER_PAGE)
-        page = min(filters.pop("page"), pages)
+        visible, page, pages = select_page(found, filters.pop("page"))
         return render_template(
             "reconciliation.html",
             book=book,
@@ -177,7 +197,8 @@ def ledger_routes(db):
             history=history,
             fingerprint=result_digest(book, result_state(rows)),
             counts=counts,
-            rows=found[(page - 1) * PER_PAGE : page * PER_PAGE],
+            rows=visible,
+            unused=len(unused),
             page=page,
             pages=pages,
             states=STATES,
@@ -186,6 +207,74 @@ def ledger_routes(db):
             total=sum(r["amount"] for r in rows),
             matched=sum(r["amount"] for r in rows if r["status"] == "일치"),
             filters=filters,
+        )
+
+    @bp.get("/ledger/<book>/unlinked")
+    @bp.get("/ledger/<book>/unlinked.csv", endpoint="unlinked_csv")
+    def unlinked(book):
+        reason = request.args.get("reason", "")
+        q = request.args.get("q", "").strip()
+        if (reason and reason not in UNUSED) or len(q) > 100:
+            abort(400)
+        with db() as con:
+            con.execute("BEGIN")
+            rows, unused = ledger_data(con, book)
+            label = con.execute(
+                "SELECT label FROM ledger_info WHERE book=?", (book,)
+            ).fetchone()
+        term = key(q)
+        counts = Counter()
+        found = []
+        for item in explain_unused(rows, unused):
+            counts[item["reason"]] += 1
+            if (not reason or item["reason"] == reason) and contains(
+                item, term, ("id", "merchant", "day", "approval", "amount")
+            ):
+                found.append(item)
+        found.sort(key=lambda x: (x["day"], x["id"]))
+        fingerprint = result_digest(book, found)
+        if request.endpoint == "ledger.unlinked_csv":
+            if request.args.get("at") != fingerprint:
+                abort(
+                    409, "미연결 목록이 바뀌었습니다. 다시 조회하고 CSV를 내려받으세요."
+                )
+            out = io.StringIO()
+            writer = csv.writer(out)
+            writer.writerow(["영수증 번호", *HEADERS, "미연결 구분", "후보 행 수"])
+            for item in found:
+                writer.writerow(
+                    [
+                        quote_cell(item[field])
+                        for field in (
+                            "id",
+                            "merchant",
+                            "day",
+                            "amount",
+                            "approval",
+                            "reason",
+                            "candidates",
+                        )
+                    ]
+                )
+            return csv_attachment(out, "unlinked-receipts")
+        page = max(1, request.args.get("page", 1, type=int))
+        visible, page, pages = select_page(found, page)
+        return render_template(
+            "unlinked.html",
+            book=book,
+            label=label[0] if label else "",
+            fingerprint=fingerprint,
+            start=min(r["day"] for r in rows),
+            end=max(r["day"] for r in rows),
+            rows=visible,
+            found=len(found),
+            total=sum(item["amount"] for item in found),
+            count=len(unused),
+            counts=counts,
+            reasons=UNUSED,
+            page=page,
+            pages=pages,
+            filters={"q": q, "reason": reason},
         )
 
     @bp.post("/ledger/<book>/results")
@@ -328,13 +417,7 @@ def ledger_routes(db):
                 ]
                 writer.writerow(list(map(quote_cell, fields)))
         suffix = f"-saved-{saved_id}" if saved_id is not None else ""
-        return Response(
-            out.getvalue().encode("utf-8-sig"),
-            mimetype="text/csv",
-            headers={
-                "Content-Disposition": f"attachment; filename=reconciliation{suffix}.csv"
-            },
-        )
+        return csv_attachment(out, "reconciliation" + suffix)
 
     @bp.app_template_global()
     def proof(item):

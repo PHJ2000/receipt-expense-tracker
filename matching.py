@@ -33,6 +33,9 @@ class Buckets:
             self.by_code.get((group, amount, ""), ()),
         )
 
+    def has_merchant(self, row):
+        return ((row["day"], key(row["merchant"])), None) in self.all
+
     def unique(self, row, match):
         lists = self.find(row, match)
         if sum(map(len, lists)) == 1:
@@ -57,6 +60,10 @@ def approval_key(row):
 
 
 def match_rows(entries, receipts, focus=None):
+    return match_book(entries, receipts, focus)[0]
+
+
+def match_book(entries, receipts, focus=None):
     """Match ordered ledger entries to active receipts without changing either input.
 
     A manual link wins, followed by unique approvals and then amounts.
@@ -74,7 +81,24 @@ def match_rows(entries, receipts, focus=None):
             used.add(candidate["id"])
     conflicts = _match_remaining(rows, items, used)
     _describe(rows, items, used, conflicts, focus)
-    return rows
+    return rows, [item for rid, item in items.items() if rid not in used]
+
+
+def explain_unused(rows, unused):
+    """Reuse the forward matcher's compatibility rules, including candidates beyond the screen limit."""
+    remaining = Buckets(r for r in rows if not r["match"])
+    assigned = Buckets(r for r in rows if r["match"])
+    for item in unused:
+        count = sum(map(len, remaining.find(item, "후보")))
+        if count:
+            reason = "연결 후보 있음"
+        elif any(assigned.find(item, "후보")):
+            reason = "다른 증빙 연결"
+        elif remaining.has_merchant(item) or assigned.has_merchant(item):
+            reason = "승인번호 다름"
+        else:
+            reason = "동일 거래처 없음"
+        yield {**item, "reason": reason, "candidates": count}
 
 
 def _match_remaining(rows, items, used):

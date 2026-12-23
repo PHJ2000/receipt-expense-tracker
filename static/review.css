@@ -1589,3 +1589,21 @@ select {
     display: block;
   }
 }
+
+.unlinked-callout {
+  margin: 16px 0;
+  padding: 14px 18px;
+  background: var(--neutral);
+  border-radius: 12px;
+}
+.unlinked-callout span {
+  flex: 1 1 240px;
+}
+.filters.for-unused {
+  grid-template-columns: minmax(145px, 1fr) minmax(200px, 2fr) auto;
+}
+@media (max-width: 760px) {
+  .filters.for-unused {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

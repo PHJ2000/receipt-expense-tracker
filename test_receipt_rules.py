@@ -3,7 +3,14 @@
 import unittest
 from copy import deepcopy
 
-from matching import MAX_OPTIONS, match_rows, result_digest, result_state
+from matching import (
+    MAX_OPTIONS,
+    explain_unused,
+    match_book,
+    match_rows,
+    result_digest,
+    result_state,
+)
 from receipt_fields import InvalidFilters, read_filters, validated_form
 
 
@@ -24,6 +31,17 @@ class MatchingRules(unittest.TestCase):
             "amount": self.row["amount"],
             "id": 17,
         }
+
+    def test_reverse_counts_all_rows_without_constructing_every_pair(self):
+        n = 5000
+        entries = [dict(self.row, seq=i) for i in range(1, n + 1)]
+        receipts = (dict(self.item, id=i) for i in range(1, n + 1))
+        matched, unused = match_book(entries, receipts)
+        self.assertEqual(len(unused), n)
+        self.assertEqual(sum(len(r["options"]) for r in matched), n * MAX_OPTIONS)
+        self.assertEqual(
+            {item["candidates"] for item in explain_unused(matched, unused)}, {n}
+        )
 
     def test_focused_candidate_does_not_change_the_snapshot(self):
         receipts = [dict(self.item, id=i) for i in range(1, MAX_OPTIONS + 6)]

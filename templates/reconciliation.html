@@ -11,6 +11,10 @@
   <div class="stats">
     {% for k in states %}<a href="{{url_for('ledger.show',book=book,result=k)}}" {% if filters.result==k %}aria-current="true"{% endif %}>{{k}}<b>{{counts[k]}}건</b></a>{% endfor %}
   </div>
+  <div class="line unlinked-callout">
+    <span>대장 거래 기간에 결제한 확정 영수증 중 아직 연결되지 않은 건을 확인하세요.</span>
+    <a class="btn soft" href="{{url_for('ledger.unlinked',book=book)}}">미연결 영수증 {{unused}}건</a>
+  </div>
   <div class="line">
     <form method="post" action="{{url_for('ledger.save',book=book)}}">
       <input type="hidden" name="fingerprint" value="{{fingerprint}}">
@@ -24,7 +28,11 @@
   <p>이 대장에서 같은 영수증은 한 번만 사용합니다. 대장 행 번호는 첫 거래부터 1번입니다. 승인번호가 맞아도 금액이 다르면 차이가 표시됩니다.</p>
 </section>
 <section class="panel">
+  {% if filters.candidates %}
+    <p>영수증 #{{filters.evidence}}을 연결할 수 있는 행만 표시합니다. <a href="{{url_for('ledger.unlinked',book=book)}}">미연결 목록으로</a></p>
+  {% endif %}
   <form class="filters for-book" role="search">
+    {% if filters.candidates %}<input type="hidden" name="candidates" value="1">{% endif %}
     <label>대조 상태<select name="result">
       <option value="">전체</option>{% for k in states %}<option {% if filters.result==k %}selected{% endif %}>{{k}}</option>{% endfor %}
     </select></label>
